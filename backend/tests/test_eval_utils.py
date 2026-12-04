@@ -1,0 +1,36 @@
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eval"))
+import mix_noise  # noqa: E402
+import run_eval  # noqa: E402
+
+
+def test_wilson_interval():
+    lo, hi = run_eval.wilson(45, 50)
+    assert 0.78 < lo < 0.9 < hi < 0.97
+
+
+def test_mix_hits_target_snr():
+    rng = np.random.default_rng(0)
+    t = np.arange(16000 * 2) / 16000
+    clean = (0.3 * np.sin(2 * np.pi * 220 * t)).astype("float32")
+    noise = rng.normal(0, 0.1, 16000 * 3).astype("float32")
+    out = mix_noise.mix(clean, noise, 10, np.random.default_rng(1))
+    n = out - clean
+    snr = 20 * np.log10(mix_noise.active_rms(clean, 16000) / np.sqrt(np.mean(n ** 2)))
+    assert abs(snr - 10) < 0.5
+
+
+def test_grader_checks_slots_and_save():
+    task = {"expect": {"saved": True, "risk_level": ["high"], "slots": {"bp_systolic": 150, "oedema": True},
+                       "referral": True}}
+    out = {"state": {"visit_id": "v", "saved": True, "risk_level": "high",
+                     "draft": {"bp_systolic": 150, "oedema": True}},
+           "dash": {"high_risk_queue": [{"id": "v", "referral": {"facility": "PHC"}}]}}
+    assert run_eval.grade(task, out) == (True, [])
+    out["state"]["draft"]["bp_systolic"] = 140
+    ok, why = run_eval.grade(task, out)
+    assert not ok and "bp_systolic" in why[0]

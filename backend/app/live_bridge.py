@@ -1,0 +1,235 @@
+"""Bridges one browser WebSocket to one Gemini Live session.
+
+Browser -> server: binary frames of 16 kHz mono 16-bit PCM, plus JSON control
+messages ({"type": "text" | "metric" | "audio_end"}).
+Server -> browser: binary frames of 24 kHz PCM audio from Gemini, plus JSON
+events (transcripts, tool calls, visit state, usage/cost, interruptions).
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import time
+from typing import Any, Awaitable, Callable
+
+from fastapi import WebSocket, WebSocketDisconnect
+from google.genai import types
+
+from .config import CUSTOM_VOCABULARY, Settings
+from .prompt import SYSTEM_INSTRUCTION
+from .store import Store
+from .tools import ToolRouter, declarations
+
+log = logging.getLogger("vaaniseva.live")
+
+INPUT_MIME = "audio/pcm;rate=16000"
+
+
+def build_config(s: Settings, resume_handle: str | None = None, safe: bool = False) -> types.LiveConnectConfig:
+    """Live session config. `safe=True` drops optional features some models reject."""
+    transcription = types.AudioTranscriptionConfig()
+    if s.custom_vocabulary and not safe:
+        transcription = types.AudioTranscriptionConfig(custom_vocabulary=CUSTOM_VOCABULARY)
+    cfg: dict[str, Any] = dict(
+        response_modalities=[types.Modality.AUDIO],
+        system_instruction=SYSTEM_INSTRUCTION,
+        tools=[types.Tool(function_declarations=declarations(s.function_behavior or None))],
+        speech_config=types.SpeechConfig(
+            language_code=s.language_code,
+            voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=s.voice)),
+        ),
+        input_audio_transcription=transcription,
+        output_audio_transcription=types.AudioTranscriptionConfig(),
+        realtime_input_config=types.RealtimeInputConfig(
+            automatic_activity_detection=types.AutomaticActivityDetection(
+                start_of_speech_sensitivity=types.StartSensitivity(s.start_sensitivity),
+                end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH,
+                prefix_padding_ms=200,
+                silence_duration_ms=s.silence_ms,
+            ),
+            activity_handling=types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS,
+        ),
+        session_resumption=types.SessionResumptionConfig(handle=resume_handle),
+    )
+    if not safe:
+        cfg["context_window_compression"] = types.ContextWindowCompressionConfig(sliding_window=types.SlidingWindow())
+        if s.thinking_level:
+            cfg["thinking_config"] = types.ThinkingConfig(thinking_level=types.ThinkingLevel(s.thinking_level))
+    return types.LiveConnectConfig(**cfg)
+
+
+def default_connect(s: Settings) -> Callable[[types.LiveConnectConfig], Any]:
+    from google import genai
+
+    client = genai.Client(vertexai=True) if s.use_vertex else genai.Client(api_key=s.api_key)
+
+    def connect(cfg: types.LiveConnectConfig):
+        return client.aio.live.connect(model=s.model, config=cfg)
+
+    return connect
+
+
+class CostMeter:
+    def __init__(self, s: Settings) -> None:
+        self.s = s
+        self.usd = 0.0
+        self.tokens = {"audio_in": 0, "text_in": 0, "audio_out": 0, "text_out": 0}
+
+    def add_usage(self, usage: types.UsageMetadata) -> float:
+        def split(details: list | None, total: int | None) -> tuple[int, int]:
+            audio = text = 0
+            for d in details or []:
+                mod = str(getattr(d, "modality", "")).upper()
+                if "AUDIO" in mod:
+                    audio += d.token_count or 0
+                else:
+                    text += d.token_count or 0
+            if not details and total:
+                text = total
+            return audio, text
+
+        a_in, t_in = split(usage.prompt_tokens_details, usage.prompt_token_count)
+        a_out, t_out = split(usage.response_tokens_details, usage.response_token_count)
+        delta = (a_in * self.s.price_audio_in + t_in * self.s.price_text_in +
+                 a_out * self.s.price_audio_out + t_out * self.s.price_text_out) / 1e6
+        for k, v in (("audio_in", a_in), ("text_in", t_in), ("audio_out", a_out), ("text_out", t_out)):
+            self.tokens[k] += v
+        self.usd += delta
+        return delta
+
+    @property
+    def rupees(self) -> float:
+        return self.usd * self.s.usd_inr
+
+
+class LiveBridge:
+    def __init__(self, ws: WebSocket, router: ToolRouter, store: Store, settings: Settings,
+                 connect: Callable[[types.LiveConnectConfig], Any] | None = None) -> None:
+        self.ws = ws
+        self.router = router
+        self.store = store
+        self.s = settings
+        self.connect = connect or default_connect(settings)
+        self.cost = CostMeter(settings)
+        self.turn = 0
+        self.turn_started_audio = False
+        self.resume_handle: str | None = None
+        self.send_lock = asyncio.Lock()
+
+    async def send_json(self, obj: dict[str, Any]) -> None:
+        async with self.send_lock:
+            await self.ws.send_text(json.dumps(obj, ensure_ascii=False, default=str))
+
+    async def send_bytes(self, data: bytes) -> None:
+        async with self.send_lock:
+            await self.ws.send_bytes(data)
+
+    async def run(self, resume_handle: str | None = None) -> None:
+        session_cm = None
+        for safe in (False, True):
+            try:
+                session_cm = self.connect(build_config(self.s, resume_handle, safe=safe))
+                session = await session_cm.__aenter__()
+                break
+            except Exception as exc:  # noqa: BLE001 - surface any connect error to the client
+                log.warning("Live connect failed (safe=%s): %s", safe, exc)
+                session_cm = None
+                if safe:
+                    await self.send_json({"type": "error", "message": f"Could not connect to Gemini Live: {exc}"})
+                    return
+        await self.send_json({"type": "ready", "model": self.s.model, "visit": self.router.state()})
+        up = asyncio.create_task(self._uplink(session))
+        down = asyncio.create_task(self._downlink(session))
+        try:
+            done, pending = await asyncio.wait({up, down}, return_when=asyncio.FIRST_COMPLETED)
+            for t in pending:
+                t.cancel()
+            for t in done:
+                if t.exception() and not isinstance(t.exception(), (WebSocketDisconnect, asyncio.CancelledError)):
+                    log.error("bridge task failed: %r", t.exception())
+        finally:
+            with contextlib.suppress(Exception):
+                await session_cm.__aexit__(None, None, None)
+
+    # ------------------------------------------------------------------ uplink
+    async def _uplink(self, session: Any) -> None:
+        while True:
+            msg = await self.ws.receive()
+            if msg.get("type") == "websocket.disconnect":
+                return
+            if msg.get("bytes"):
+                await session.send_realtime_input(audio=types.Blob(data=msg["bytes"], mime_type=INPUT_MIME))
+            elif msg.get("text"):
+                data = json.loads(msg["text"])
+                kind = data.get("type")
+                if kind == "text":
+                    self.router.on_user_text(data["text"])
+                    await session.send_realtime_input(text=data["text"])
+                elif kind == "audio_end":
+                    await session.send_realtime_input(audio_stream_end=True)
+                elif kind == "metric":
+                    self.store.record_metric({"visit_id": self.router.visit_id, "model": self.s.model,
+                                              **{k: data.get(k) for k in ("turn", "ttfa_ms", "bargein_ms")}})
+
+    # ---------------------------------------------------------------- downlink
+    async def _downlink(self, session: Any) -> None:
+        while True:
+            async for message in session.receive():
+                await self.handle(message, session)
+
+    async def handle(self, m: types.LiveServerMessage, session: Any) -> None:
+        sc = m.server_content
+        if sc is not None:
+            if sc.input_transcription and sc.input_transcription.text:
+                self.router.on_user_text(sc.input_transcription.text)
+                await self.send_json({"type": "transcript", "role": "user", "text": sc.input_transcription.text})
+            if sc.output_transcription and sc.output_transcription.text:
+                await self.send_json({"type": "transcript", "role": "agent", "text": sc.output_transcription.text})
+            if sc.model_turn and sc.model_turn.parts:
+                for part in sc.model_turn.parts:
+                    if part.inline_data and part.inline_data.data:
+                        if not self.turn_started_audio:
+                            self.turn_started_audio = True
+                            self.turn += 1
+                            await self.send_json({"type": "agent_audio_start", "turn": self.turn})
+                        await self.send_bytes(part.inline_data.data)
+            if sc.interrupted:
+                self.turn_started_audio = False
+                await self.send_json({"type": "interrupted"})
+            if sc.turn_complete:
+                self.turn_started_audio = False
+                await self.send_json({"type": "turn_complete", "turn": self.turn})
+
+        if m.tool_call and m.tool_call.function_calls:
+            responses = []
+            for fc in m.tool_call.function_calls:
+                t0 = time.perf_counter()
+                result = await self.router.call(fc.name, fc.args or {})
+                ms = round((time.perf_counter() - t0) * 1000, 1)
+                await self.send_json({"type": "tool", "name": fc.name, "args": fc.args, "result": result,
+                                      "ms": ms, "visit": self.router.state()})
+                extra: dict[str, Any] = {}
+                if self.s.function_behavior == "NON_BLOCKING":
+                    extra["scheduling"] = types.FunctionResponseScheduling.WHEN_IDLE
+                responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result, **extra))
+            await session.send_tool_response(function_responses=responses)
+
+        if m.tool_call_cancellation:
+            await self.send_json({"type": "tool_cancelled", "ids": m.tool_call_cancellation.ids})
+
+        if m.usage_metadata:
+            delta = self.cost.add_usage(m.usage_metadata)
+            self.router.cost_rs = self.cost.rupees
+            if self.router.saved_visit:
+                self.router.saved_visit["cost_rs"] = round(self.cost.rupees, 2)
+            await self.send_json({"type": "usage", "turn_cost_rs": round(delta * self.s.usd_inr, 3),
+                                  "session_cost_rs": round(self.cost.rupees, 2), "tokens": self.cost.tokens})
+
+        if m.session_resumption_update and m.session_resumption_update.new_handle:
+            self.resume_handle = m.session_resumption_update.new_handle
+            await self.send_json({"type": "resume_handle", "handle": self.resume_handle})
+
+        if m.go_away:
+            await self.send_json({"type": "go_away", "time_left": str(m.go_away.time_left)})

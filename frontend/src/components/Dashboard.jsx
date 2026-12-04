@@ -1,0 +1,63 @@
+import { useEffect, useState } from 'react'
+
+const fmt = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
+
+export default function Dashboard() {
+  const [d, setD] = useState(null)
+  const load = () => fetch('/api/dashboard').then((r) => r.json()).then(setD).catch(() => {})
+  useEffect(() => {
+    load()
+    const es = new EventSource('/api/events')
+    es.onmessage = () => load()
+    const t = setInterval(load, 10000)
+    return () => { es.close(); clearInterval(t) }
+  }, [])
+  if (!d) return <p className="muted pad">Loading…</p>
+  const reset = async () => { await fetch('/api/demo/reset', { method: 'POST' }); load() }
+  return (
+    <div className="dash">
+      <div className="kpis">
+        <div className="kpi"><b>{d.visits_today}</b><span>visits saved</span></div>
+        <div className="kpi"><b>{d.high_risk_queue.length}</b><span>in risk queue</span></div>
+        <div className="kpi"><b>{d.latency.p50_ms ?? '–'}{d.latency.p50_ms ? ' ms' : ''}</b><span>first audio p50 ({d.latency.turns} turns)</span></div>
+        <div className="kpi"><b>{d.latency.p90_ms ?? '–'}{d.latency.p90_ms ? ' ms' : ''}</b><span>first audio p90</span></div>
+        <div className="kpi"><b>{d.avg_cost_rs != null ? `₹${d.avg_cost_rs}` : '–'}</b><span>avg cost per visit</span></div>
+        <div className="kpi"><b>₹{d.incentives_rs}</b><span>ASHA incentives logged</span></div>
+      </div>
+      <section className="card">
+        <h2>High-risk queue</h2>
+        {d.high_risk_queue.length === 0 ? <p className="muted">No flagged visits yet.</p> : (
+          <table className="grid">
+            <thead><tr><th>Beneficiary</th><th>Risk</th><th>Flags</th><th>Referral</th><th>Saved</th></tr></thead>
+            <tbody>
+              {d.high_risk_queue.map((v) => (
+                <tr key={v.id}>
+                  <td>{v.name}<div className="muted">{v.village}</div></td>
+                  <td><span className={`pill risk-${v.risk_level}`}>{v.risk_level}</span></td>
+                  <td>{v.risk_flags.map((f) => f.message).join('; ')}</td>
+                  <td>{v.referral ? `${v.referral.facility}, ${v.referral.start.slice(0, 16).replace('T', ' ')}` : <span className="muted">not booked</span>}</td>
+                  <td>{fmt(v.saved_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+      <div className="two">
+        <section className="card">
+          <h2>Alerts</h2>
+          <ul className="list">{d.alerts.length ? d.alerts.map((a) => <li key={a.id}><span className={`pill risk-${a.severity}`}>{a.severity}</span> {a.name}: {a.reason} <span className="muted">{fmt(a.at)}</span></li>) : <li className="muted">None</li>}</ul>
+        </section>
+        <section className="card">
+          <h2>Outbox (mock adapters)</h2>
+          <ul className="list">{d.outbox.length ? d.outbox.map((o) => <li key={o.id}><b>{o.channel === 'register' ? o.target : o.channel.toUpperCase()}</b> {o.text || o.reason || o.purpose || o.status} <span className="muted">{fmt(o.at)}</span></li>) : <li className="muted">Empty</li>}</ul>
+        </section>
+      </div>
+      <section className="card">
+        <h2>FHIR store</h2>
+        <p>{Object.entries(d.fhir_counts).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'Empty'}</p>
+        <button className="ghost" onClick={reset}>Reset demo data</button>
+      </section>
+    </div>
+  )
+}
