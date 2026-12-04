@@ -1,0 +1,128 @@
+"""Exercises the Live bridge end-to-end with a scripted fake Gemini session."""
+import asyncio
+import json
+from types import SimpleNamespace as NS
+
+from google.genai import types
+
+from app.config import Settings
+from app.live_bridge import LiveBridge, build_config
+from app.store import Store
+from app.tools import ToolRouter
+
+
+class FakeWS:
+    def __init__(self, incoming):
+        self.incoming = list(incoming)
+        self.sent_text, self.sent_bytes = [], []
+
+    async def receive(self):
+        await asyncio.sleep(0.01)
+        if self.incoming:
+            return self.incoming.pop(0)
+        await asyncio.sleep(0.3)
+        return {"type": "websocket.disconnect"}
+
+    async def send_text(self, t):
+        self.sent_text.append(json.loads(t))
+
+    async def send_bytes(self, b):
+        self.sent_bytes.append(b)
+
+
+def fc(name, args, i):
+    return types.FunctionCall(id=f"c{i}", name=name, args=args)
+
+
+def msg(**kw):
+    return types.LiveServerMessage(**kw)
+
+
+def turn(script_calls=None, audio=False, user=None, interrupted=False):
+    sc = {}
+    if user:
+        sc["input_transcription"] = types.Transcription(text=user)
+    if audio:
+        sc["model_turn"] = types.Content(role="model", parts=[types.Part(inline_data=types.Blob(
+            data=b"\x00\x01" * 240, mime_type="audio/pcm;rate=24000"))])
+    if interrupted:
+        sc["interrupted"] = True
+    out = []
+    if sc:
+        out.append(msg(server_content=types.LiveServerContent(**sc)))
+    if script_calls:
+        out.append(msg(tool_call=types.LiveServerToolCall(function_calls=script_calls)))
+    return out
+
+
+class FakeSession:
+    def __init__(self, turns):
+        self.turns = turns
+        self.sent_audio = 0
+        self.tool_responses = []
+
+    async def send_realtime_input(self, **kw):
+        if kw.get("audio") is not None:
+            self.sent_audio += 1
+
+    async def send_tool_response(self, function_responses):
+        self.tool_responses.extend(function_responses)
+
+    async def receive(self):
+        if not self.turns:
+            await asyncio.sleep(1)
+            return
+        for m in self.turns.pop(0):
+            yield m
+
+
+class FakeCM:
+    def __init__(self, session):
+        self.session = session
+
+    async def __aenter__(self):
+        return self.session
+
+    async def __aexit__(self, *a):
+        return False
+
+
+def test_config_builds_with_sdk_types():
+    cfg = build_config(Settings(api_key="x", thinking_level="MINIMAL"))
+    assert cfg.tools[0].function_declarations[0].name == "get_beneficiary_history"
+    assert build_config(Settings(api_key="x"), safe=True).context_window_compression is None
+
+
+async def test_full_visit_through_bridge(tmp_path):
+    store = Store(tmp_path)
+    router = ToolRouter(store, visit_id="v-bridge")
+    usage = types.UsageMetadata(prompt_token_count=1000, response_token_count=200,
+                                prompt_tokens_details=[types.ModalityTokenCount(modality="AUDIO", token_count=800),
+                                                       types.ModalityTokenCount(modality="TEXT", token_count=200)],
+                                response_tokens_details=[types.ModalityTokenCount(modality="AUDIO", token_count=200)])
+    turns = [
+        turn([fc("get_beneficiary_history", {"query": "Priya Devi"}, 1)], user="Priya Devi, MCP 4471"),
+        turn([fc("update_visit", {"gestational_weeks": 30, "bp_systolic": 150, "bp_diastolic": 100,
+                                  "hb_g_dl": 7.2, "weight_kg": 56, "oedema": True}, 2)], audio=True),
+        turn(user="ruko", interrupted=True),
+        turn([fc("save_visit", {"confirmed": True}, 3)], user="haan save karo"),
+        turn([fc("book_referral", {"facility": "PHC", "urgency": "today", "reason": "BP 150/100"}, 4)]),
+        [msg(usage_metadata=usage)],
+    ]
+    session = FakeSession(turns)
+    ws = FakeWS([{"type": "websocket.receive", "bytes": b"\x00" * 640},
+                 {"type": "websocket.receive", "text": json.dumps({"type": "metric", "turn": 1, "ttfa_ms": 640})}])
+    bridge = LiveBridge(ws, router, store, Settings(api_key="x"), connect=lambda cfg: FakeCM(session))
+    await asyncio.wait_for(bridge.run(), timeout=5)
+
+    kinds = [m["type"] for m in ws.sent_text]
+    assert kinds[0] == "ready" and "interrupted" in kinds and "usage" in kinds
+    assert ws.sent_bytes, "agent audio forwarded to the browser"
+    assert session.sent_audio == 1
+    names = [r.name for r in session.tool_responses]
+    assert names == ["get_beneficiary_history", "update_visit", "save_visit", "book_referral"]
+    assert all(r.response["ok"] for r in session.tool_responses)
+    assert store.visits and store.visits[0]["risk_level"] == "high"
+    assert store.turn_metrics[-1]["ttfa_ms"] == 640
+    usage_evt = [m for m in ws.sent_text if m["type"] == "usage"][0]
+    assert usage_evt["session_cost_rs"] > 0

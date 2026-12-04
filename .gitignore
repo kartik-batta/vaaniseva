@@ -1,0 +1,11 @@
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
+.venv/
+data/
+eval/audio/
+eval/results/
+.DS_Store

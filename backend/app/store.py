@@ -1,0 +1,240 @@
+"""In-memory store with JSON persistence, mock government adapters and an event bus.
+
+Everything here is synthetic. Swap `LocalFhirStore` for `GcpFhirStore` to write
+to a Google Cloud Healthcare API FHIR store.
+"""
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+from collections import deque
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from .fhir import new_id, now_iso
+
+SEED_BENEFICIARIES: list[dict[str, Any]] = [
+    {"id": "ben-4471", "name": "Priya Devi", "mcp_card": "4471", "village": "Rampur", "age": 24,
+     "type": "pregnant", "lmp_weeks_at_registration": 8, "phone": "+91-90000-04471", "language": "hi",
+     "visits": [
+         {"date": "2026-11-05", "visit_type": "anc", "gestational_weeks": 24, "bp_systolic": 124, "bp_diastolic": 80,
+          "hb_g_dl": 9.8, "weight_kg": 54, "oedema": False},
+         {"date": "2026-10-06", "visit_type": "anc", "gestational_weeks": 20, "bp_systolic": 118, "bp_diastolic": 76,
+          "hb_g_dl": 10.2, "weight_kg": 52, "oedema": False},
+     ]},
+    {"id": "ben-3820", "name": "Rekha Kumari", "mcp_card": "3820", "village": "Rampur", "age": 29,
+     "type": "pregnant", "phone": "+91-90000-03820", "language": "hi",
+     "visits": [{"date": "2026-11-20", "visit_type": "anc", "gestational_weeks": 32, "bp_systolic": 130,
+                 "bp_diastolic": 84, "hb_g_dl": 7.4, "weight_kg": 58, "oedema": False}]},
+    {"id": "ben-5102", "name": "Meena Kumari", "mcp_card": "5102", "village": "Sonpur", "age": 21,
+     "type": "pregnant", "phone": "+91-90000-05102", "language": "hi", "visits": []},
+    {"id": "ben-7730", "name": "Lakshmi (baby of)", "mcp_card": "7730", "village": "Thiruvallur", "age": 0,
+     "type": "newborn", "mother": "Lakshmi S", "phone": "+91-90000-07730", "language": "ta",
+     "visits": [{"date": "2026-11-30", "visit_type": "hbnc", "newborn_age_days": 3, "newborn_weight_g": 2600,
+                 "temperature_c": 36.8, "breastfeeding_ok": True}]},
+]
+
+INCENTIVE_RS = {"anc": 300, "hbnc": 250}  # illustrative ledger amounts, not official rates
+
+
+class LocalFhirStore:
+    """Very small FHIR-ish resource store (create/read/search by type)."""
+
+    def __init__(self) -> None:
+        self.resources: dict[str, dict[str, dict[str, Any]]] = {}
+
+    async def transaction(self, bundle: dict[str, Any]) -> list[str]:
+        refs = []
+        for entry in bundle["entry"]:
+            r = entry["resource"]
+            self.resources.setdefault(r["resourceType"], {})[r["id"]] = r
+            refs.append(f"{r['resourceType']}/{r['id']}")
+        self.resources.setdefault("Bundle", {})[bundle["id"]] = bundle
+        return refs
+
+    async def create(self, resource: dict[str, Any]) -> str:
+        self.resources.setdefault(resource["resourceType"], {})[resource["id"]] = resource
+        return f"{resource['resourceType']}/{resource['id']}"
+
+    def search(self, rtype: str, patient_id: str | None = None) -> list[dict[str, Any]]:
+        out = list(self.resources.get(rtype, {}).values())
+        if patient_id:
+            out = [r for r in out if json.dumps(r).find(f"Patient/{patient_id}") >= 0]
+        return out
+
+    def counts(self) -> dict[str, int]:
+        return {k: len(v) for k, v in self.resources.items()}
+
+
+class GcpFhirStore(LocalFhirStore):
+    """Writes to Cloud Healthcare API as well as keeping a local copy for the dashboard.
+
+    Set FHIR_BACKEND=gcp and FHIR_STORE_PATH=projects/P/locations/L/datasets/D/fhirStores/S.
+    Uses Application Default Credentials.
+    """
+
+    def __init__(self, store_path: str) -> None:
+        super().__init__()
+        self.base = f"https://healthcare.googleapis.com/v1/{store_path}/fhir"
+
+    async def _post(self, url: str, body: dict[str, Any]) -> dict[str, Any]:
+        import google.auth
+        import google.auth.transport.requests
+        import httpx
+
+        creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        creds.refresh(google.auth.transport.requests.Request())
+        async with httpx.AsyncClient(timeout=20) as client:
+            resp = await client.post(url, json=body, headers={"Authorization": f"Bearer {creds.token}",
+                                                              "Content-Type": "application/fhir+json"})
+            resp.raise_for_status()
+            return resp.json()
+
+    async def transaction(self, bundle: dict[str, Any]) -> list[str]:
+        await self._post(self.base, bundle)
+        return await super().transaction(bundle)
+
+    async def create(self, resource: dict[str, Any]) -> str:
+        await self._post(f"{self.base}/{resource['resourceType']}", resource)
+        return await super().create(resource)
+
+
+class Store:
+    def __init__(self, data_dir: Path, fhir_store: LocalFhirStore | None = None) -> None:
+        self.data_dir = data_dir
+        self.fhir = fhir_store or LocalFhirStore()
+        self.lock = asyncio.Lock()
+        self._subscribers: set[asyncio.Queue] = set()
+        self.reset()
+
+    # ----------------------------------------------------------------- state
+    def reset(self) -> None:
+        self.beneficiaries = {b["id"]: copy.deepcopy(b) for b in SEED_BENEFICIARIES}
+        self.visits: list[dict[str, Any]] = []
+        self.outbox: list[dict[str, Any]] = []      # SMS, 102, register fan-out (mock adapters)
+        self.alerts: list[dict[str, Any]] = []      # ANM supervisor alerts
+        self.incentives: list[dict[str, Any]] = []
+        self.audit: list[dict[str, Any]] = []
+        self.turn_metrics: deque[dict[str, Any]] = deque(maxlen=2000)
+        if isinstance(self.fhir, LocalFhirStore):
+            self.fhir.resources = {}
+
+    def find_beneficiary(self, query: str) -> dict[str, Any] | None:
+        q = (query or "").strip().lower()
+        if not q:
+            return None
+        digits = "".join(ch for ch in q if ch.isdigit())
+        for b in self.beneficiaries.values():
+            if digits and digits == b["mcp_card"]:
+                return b
+        for b in self.beneficiaries.values():
+            if q in b["name"].lower() or b["name"].lower().split()[0] in q:
+                return b
+        return None
+
+    # ----------------------------------------------------------------- events
+    def subscribe(self) -> asyncio.Queue:
+        q: asyncio.Queue = asyncio.Queue(maxsize=200)
+        self._subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue) -> None:
+        self._subscribers.discard(q)
+
+    def publish(self, kind: str, payload: dict[str, Any]) -> None:
+        event = {"kind": kind, "at": now_iso(), **payload}
+        for q in list(self._subscribers):
+            try:
+                q.put_nowait(event)
+            except asyncio.QueueFull:
+                pass
+
+    def log(self, action: str, **details: Any) -> None:
+        entry = {"id": new_id(), "at": now_iso(), "action": action, **details}
+        self.audit.append(entry)
+        self._append_jsonl("audit.jsonl", entry)
+
+    def record_metric(self, metric: dict[str, Any]) -> None:
+        metric = {"at": now_iso(), **metric}
+        self.turn_metrics.append(metric)
+        self._append_jsonl("metrics.jsonl", metric)
+        self.publish("metric", {"metric": metric})
+
+    def _append_jsonl(self, name: str, obj: dict[str, Any]) -> None:
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            with open(self.data_dir / name, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+
+    # ------------------------------------------------------- mock adapters
+    def fan_out_registers(self, beneficiary: dict[str, Any], visit: dict[str, Any]) -> list[dict[str, Any]]:
+        """Mock RCH/ANMOL, U-WIN and Ni-kshay writes with the shape of a real payload."""
+        targets = ["RCH/ANMOL"] if visit["visit_type"] == "anc" else ["RCH/ANMOL", "U-WIN"]
+        out = []
+        for t in targets:
+            item = {"id": new_id(), "channel": "register", "target": t, "status": "queued",
+                    "beneficiary_id": beneficiary["id"], "payload_ref": visit["bundle_id"], "at": now_iso()}
+            self.outbox.append(item)
+            out.append(item)
+        return out
+
+    def send_sms(self, beneficiary: dict[str, Any], text: str) -> dict[str, Any]:
+        item = {"id": new_id(), "channel": "sms", "to": beneficiary["phone"], "text": text,
+                "beneficiary_id": beneficiary["id"], "status": "sent (mock)", "at": now_iso()}
+        self.outbox.append(item)
+        return item
+
+    def schedule_followup(self, beneficiary: dict[str, Any], hours: int, purpose: str) -> dict[str, Any]:
+        due = (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat(timespec="minutes")
+        item = {"id": new_id(), "channel": "voice_followup", "beneficiary_id": beneficiary["id"],
+                "due": due, "purpose": purpose, "status": "scheduled", "at": now_iso()}
+        self.outbox.append(item)
+        return item
+
+    def dispatch_102(self, beneficiary: dict[str, Any], reason: str) -> dict[str, Any]:
+        item = {"id": new_id(), "channel": "102", "beneficiary_id": beneficiary["id"],
+                "pickup": beneficiary.get("village"), "reason": reason, "status": "requested (mock)",
+                "at": now_iso()}
+        self.outbox.append(item)
+        return item
+
+    def add_alert(self, beneficiary: dict[str, Any], severity: str, reason: str, asha_id: str) -> dict[str, Any]:
+        item = {"id": new_id(), "beneficiary_id": beneficiary["id"], "name": beneficiary["name"],
+                "severity": severity, "reason": reason, "asha_id": asha_id, "at": now_iso(), "status": "open"}
+        self.alerts.append(item)
+        self.publish("alert", {"alert": item})
+        return item
+
+    def add_incentive(self, asha_id: str, visit: dict[str, Any]) -> dict[str, Any]:
+        item = {"id": new_id(), "asha_id": asha_id, "visit_id": visit["id"], "visit_type": visit["visit_type"],
+                "amount_rs": INCENTIVE_RS.get(visit["visit_type"], 0), "status": "claimed", "at": now_iso()}
+        self.incentives.append(item)
+        return item
+
+    # ------------------------------------------------------------- dashboard
+    def dashboard(self) -> dict[str, Any]:
+        order = {"emergency": 0, "high": 1, "moderate": 2, "none": 3}
+        queue = sorted([v for v in self.visits if v["risk_level"] in ("emergency", "high", "moderate")],
+                       key=lambda v: (order[v["risk_level"]], v["saved_at"]))
+        lat = sorted(m["ttfa_ms"] for m in self.turn_metrics if m.get("ttfa_ms") is not None)
+        costs = [v.get("cost_rs", 0.0) for v in self.visits]
+
+        def pct(p: float) -> float | None:
+            if not lat:
+                return None
+            return lat[min(len(lat) - 1, int(round(p * (len(lat) - 1))))]
+
+        return {
+            "visits_today": len(self.visits),
+            "high_risk_queue": queue,
+            "alerts": list(reversed(self.alerts))[:20],
+            "outbox": list(reversed(self.outbox))[:30],
+            "incentives_rs": sum(i["amount_rs"] for i in self.incentives),
+            "latency": {"p50_ms": pct(0.5), "p90_ms": pct(0.9), "turns": len(lat)},
+            "avg_cost_rs": round(sum(costs) / len(costs), 2) if costs else None,
+            "fhir_counts": self.fhir.counts(),
+        }

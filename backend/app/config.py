@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def _load_dotenv() -> None:
+    """Load KEY=VALUE lines from .env (backend/ or repo root) without overriding real env vars."""
+    for candidate in (Path(".env"), Path("../.env")):
+        if candidate.is_file():
+            for line in candidate.read_text(encoding="utf-8").splitlines():
+                line = line.split(" #")[0].strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, value = line.split("=", 1)
+                    os.environ.setdefault(key.strip(), value.strip())
+            break
+
+
+_load_dotenv()
+
+CUSTOM_VOCABULARY = [
+    "ASHA", "ANM", "MCP card", "IFA", "TD1", "TD2", "Hb", "haemoglobin", "BP", "ANC", "HBNC", "PHC", "CHC",
+    "102", "108", "oedema", "sujan", "pre-eclampsia", "Priya Devi", "Rekha Kumari", "Meena Kumari", "Lakshmi",
+    "Rampur", "Sonpur", "Thiruvallur", "PMSMA", "Janani Suraksha Yojana", "calcium", "albendazole",
+]
+
+
+def _bool(name: str, default: bool = False) -> bool:
+    return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
+
+
+@dataclass
+class Settings:
+    api_key: str | None = field(default_factory=lambda: os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
+    use_vertex: bool = field(default_factory=lambda: _bool("GOOGLE_GENAI_USE_VERTEXAI"))
+    model: str = field(default_factory=lambda: os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live"))
+    voice: str = field(default_factory=lambda: os.getenv("GEMINI_VOICE", "Kore"))
+    language_code: str = field(default_factory=lambda: os.getenv("AGENT_LANGUAGE", "hi-IN"))
+    thinking_level: str = field(default_factory=lambda: os.getenv("GEMINI_THINKING_LEVEL", ""))  # e.g. MINIMAL
+    function_behavior: str = field(default_factory=lambda: os.getenv("FUNCTION_BEHAVIOR", ""))  # NON_BLOCKING
+    custom_vocabulary: bool = field(default_factory=lambda: _bool("TRANSCRIPTION_CUSTOM_VOCAB", True))
+    start_sensitivity: str = field(default_factory=lambda: os.getenv("VAD_START_SENSITIVITY", "START_SENSITIVITY_LOW"))
+    silence_ms: int = field(default_factory=lambda: int(os.getenv("VAD_SILENCE_MS", "600")))
+    data_dir: Path = field(default_factory=lambda: Path(os.getenv("DATA_DIR", "./data")))
+    fhir_backend: str = field(default_factory=lambda: os.getenv("FHIR_BACKEND", "local"))
+    fhir_store_path: str = field(default_factory=lambda: os.getenv("FHIR_STORE_PATH", ""))
+    frontend_dist: Path = field(default_factory=lambda: Path(os.getenv("FRONTEND_DIST", "../frontend/dist")))
+    usd_inr: float = field(default_factory=lambda: float(os.getenv("USD_INR", "88")))
+    # USD per 1M tokens (Gemini Live list prices; override if they change)
+    price_audio_in: float = field(default_factory=lambda: float(os.getenv("PRICE_AUDIO_IN", "3.0")))
+    price_text_in: float = field(default_factory=lambda: float(os.getenv("PRICE_TEXT_IN", "0.75")))
+    price_audio_out: float = field(default_factory=lambda: float(os.getenv("PRICE_AUDIO_OUT", "12.0")))
+    price_text_out: float = field(default_factory=lambda: float(os.getenv("PRICE_TEXT_OUT", "4.5")))
+
+
+settings = Settings()
