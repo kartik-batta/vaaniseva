@@ -73,15 +73,19 @@ jobs:
         shell: bash
         env:
           PUBLIC: ${{ github.event.inputs.public }}
+          APP_URL: ${{ vars.APP_URL || 'https://vaaniseva.cloud.run' }}   # custom domain mapped in Google Cloud
         run: |
           url=$(grep -Eo 'https://[^ ]+\.run\.app' deploy.txt | head -n1 || true)
           if [ -z "$url" ]; then echo "::error::The deploy produced no service URL; see the Deploy step."; exit 1; fi
           echo "### VaaniSeva deployed" >> "$GITHUB_STEP_SUMMARY"
-          echo "URL: $url (enter the team access code when asked)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Live URL: $APP_URL (Cloud Run URL: $url). Enter the team access code when asked." >> "$GITHUB_STEP_SUMMARY"
           if [ "$PUBLIC" = "true" ]; then
-            for i in $(seq 1 10); do curl -sf "$url/api/health" && break; sleep 6; done
-            curl -sf "$url/api/health" > /dev/null && echo "Health check: OK" >> "$GITHUB_STEP_SUMMARY"
-            code=$(curl -s -o /dev/null -w '%{http_code}' "$url/api/dashboard")
-            echo "Unauthenticated API call returns HTTP $code (expected 401)" >> "$GITHUB_STEP_SUMMARY"
-            [ "$code" = "401" ] || { echo "::error::API is reachable without the access code"; exit 1; }
+            for target in "$url" "$APP_URL"; do
+              for i in $(seq 1 10); do curl -sf "$target/api/health" > /dev/null && break; sleep 6; done
+              if curl -sf "$target/api/health" > /dev/null; then echo "Health check $target: OK" >> "$GITHUB_STEP_SUMMARY"
+              else echo "::error::$target/api/health is not answering"; exit 1; fi
+              code=$(curl -s -o /dev/null -w '%{http_code}' "$target/api/dashboard")
+              echo "Unauthenticated API call to $target returns HTTP $code (expected 401)" >> "$GITHUB_STEP_SUMMARY"
+              [ "$code" = "401" ] || { echo "::error::$target API is reachable without the access code"; exit 1; }
+            done
           fi

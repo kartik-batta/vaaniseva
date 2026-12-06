@@ -23,7 +23,7 @@ Everything here happens in a browser: Google Cloud Shell, GitHub, and the deploy
 Go to **Actions → Deploy to Cloud Run → Run workflow** on `main`.
 
 - **Inputs:** `public` (default yes, still behind the access code) and `model` (default `gemini-3.8-live`).
-- **Result:** the run summary shows the URL. It also confirms that the API refuses requests without the access code.
+- **Result:** the run summary shows the URL. It checks both the Cloud Run URL and the custom domain **https://vaaniseva.cloud.run** (set another with an `APP_URL` variable), and confirms that each refuses API requests without the access code.
 - **Opening the app:** enter the access code once in the browser; it is remembered on that device.
 
 **Cost.** The service keeps one instance always on, which bills continuously. After demo day, delete it from Cloud Shell:
