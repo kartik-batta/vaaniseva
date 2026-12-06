@@ -6,7 +6,7 @@ const fmt = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digi
 export default function Dashboard() {
   const [d, setD] = useState(null)
   const [filter, setFilter] = useState('all')
-  const load = () => fetch('/api/dashboard').then((r) => r.json()).then(setD).catch(() => {})
+  const load = () => fetch('/api/dashboard').then((r) => (r.ok ? r.json() : null)).then((x) => { if (x) setD(x) }).catch(() => {})
   useEffect(() => {
     load()
     const es = new EventSource(withCode('/api/events'))

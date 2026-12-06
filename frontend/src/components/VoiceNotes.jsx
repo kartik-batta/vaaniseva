@@ -15,7 +15,7 @@ export default function VoiceNotes() {
 
   const refresh = async () => {
     setPending((await listNotes()).length)
-    if (navigator.onLine) fetch('/api/offline/notes').then((r) => r.json()).then(setNotes).catch(() => {})
+    if (navigator.onLine) fetch('/api/offline/notes').then((r) => (r.ok ? r.json() : [])).then((x) => setNotes(Array.isArray(x) ? x : [])).catch(() => {})
   }
   const sync = async () => {
     setMsg('Syncing…')
