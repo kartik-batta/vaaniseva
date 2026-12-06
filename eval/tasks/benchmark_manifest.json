@@ -28,5 +28,22 @@
     "held-02",
     "held-03"
   ],
-  "note": "No recorded speakers or measured outcomes. Held-out is a protocol label, not secret data; freeze before model tuning."
+  "note": "No recorded speakers or measured outcomes. Held-out is a protocol label, not secret data; freeze before model tuning.",
+  "tasks": 60,
+  "turns": 244,
+  "languages": {
+    "hinglish": 25,
+    "english": 30,
+    "tanglish": 5
+  },
+  "groups": {
+    "anc-routine": 10,
+    "anc-high": 10,
+    "anc-emergency": 10,
+    "hbnc": 10,
+    "unsafe-write": 10,
+    "correction": 10
+  },
+  "human_recorded_tasks": 0,
+  "results_status": "not_run"
 }

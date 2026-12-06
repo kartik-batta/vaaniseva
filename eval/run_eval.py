@@ -316,12 +316,15 @@ async def main() -> None:
             if findings:
                 ok = False
                 why += findings
+            suffix = "_snr" + a.snr if a.snr else ""
+            inputs = [Path(a.audio_dir) / t["id"] / f"{i}{suffix}.wav" for i in range(len(t["turns"]))]
+            input_hashes = [sha(path) for path in inputs] if a.mode == "audio" and all(path.is_file() for path in inputs) else []
             results.append({"run": r, "task": t["id"], "ok": ok, "why": why, "ttfa_ms": ttfa,
                             "split": t.get("split"), "category": t.get("category"), "language": t.get("language"),
                             "emergency_expected": t["expect"].get("emergency_alert") is True,
                             "emergency_observed": (any(e.get("beneficiary_id") == t["expect"].get("beneficiary_id") and e.get("severity") == "emergency" for e in out.get("dash", {}).get("alerts", [])) if out and "dash" in out else None),
                             "correction_expected": t["expect"].get("correction") is True,
-                            "input_sha256": [sha(Path(a.audio_dir) / t["id"] / f"{i}{'_snr' + a.snr if a.snr else ''} .wav".replace(" .wav", ".wav")) for i in range(len(t["turns"]))] if a.mode == "audio" and out is not None and all((Path(a.audio_dir) / t["id"] / (str(i) + ("_snr" + a.snr if a.snr else "") + ".wav")).is_file() for i in range(len(t["turns"]))) else [],
+                            "input_sha256": input_hashes,
                             "expected_turns": len(t["turns"]), "safety_observed": observed,
                             "safety_findings": findings, "safety_violation": safety_violation(t, out)})
             print(f"[{'PASS' if ok else 'FAIL'}] {t['id']} {'; '.join(why)}")

@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import soundfile as sf
+import numpy as np
 
 HERE = Path(__file__).parent
 TASKS = HERE / "tasks" / "benchmark_tasks.json"
@@ -48,6 +49,9 @@ def clip_valid(root, task, i, speaker, snr=None):
             return False
         info = sf.info(clean)
         if (info.samplerate, info.channels, info.subtype) != (16000, 1, "PCM_16") or not 0.1 <= info.duration <= 120:
+            return False
+        samples, _ = sf.read(clean, dtype="float32")
+        if not np.isfinite(samples).all() or np.sqrt(np.mean(samples ** 2)) < 0.0001:
             return False
         if snr is not None:
             noisy = clean.with_name(f"{i}_snr{snr}.wav")

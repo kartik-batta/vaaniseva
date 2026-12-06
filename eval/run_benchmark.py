@@ -57,7 +57,11 @@ def main():
                 run(slot + "-" + suffix, "run_eval.py", "--tasks", TASKS, "--mode", "audio",
                     "--audio-dir", a.human_root / slot, "--source", "human", "--speaker", slot,
                     "--label", f"ci-human-{slot}-{suffix}", *noise)
+    # Reset the disposable server before scenario/browser suites to avoid inherited alerts.
+    import httpx
+    httpx.post("http://localhost:8000/api/demo/reset", timeout=10).raise_for_status()
     run("scenarios", "scenarios.py", "--audio-dir", a.smoke_audio, "--strict")
+    httpx.post("http://localhost:8000/api/demo/reset", timeout=10).raise_for_status()
     run("browser", "browser_e2e.py", "--audio-dir", a.smoke_audio, "--noise", a.noise)
     run("strict gate", "release_gate.py", "--tasks", TASKS)
     print("Failed steps:", failed)

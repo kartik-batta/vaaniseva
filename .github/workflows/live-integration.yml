@@ -201,25 +201,13 @@ jobs:
         if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'browser') }}
         run: python eval/browser_e2e.py --audio-dir eval/audio_tts --noise eval/noise/synthetic_courtyard.wav
 
-      - name: Human recordings benchmark (eval/audio_human/<speaker>)
-        id: human
-        if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'audio') && hashFiles('eval/audio_human/**/*.wav') != '' }}
-        run: |
-          failed=0
-          for dir in eval/audio_human/*/; do
-            spk=$(basename "$dir")
-            if ! printf '%s' "$spk" | grep -Eq '^[a-z0-9][a-z0-9-]{0,63}$'; then echo "skipping folder with unexpected name"; continue; fi
-            python eval/make_noisy_set.py --audio-dir "$dir" --noise eval/noise/synthetic_courtyard.wav --snr 10
-            python eval/run_eval.py --mode audio --audio-dir "$dir" --label "ci-human-$spk-clean" --source human --speaker "$spk" || failed=1
-            python eval/run_eval.py --mode audio --snr 10 --audio-dir "$dir" --label "ci-human-$spk-snr10" --source human --speaker "$spk" || failed=1
-          done
-          if [ "$RELEASE_PROFILE" = strict ]; then exit "$failed"; fi
+      # Human recordings never enter this hosted workflow; use the approved private runner.
 
       - name: Strict release evidence gate
         if: ${{ always() && !cancelled() && env.RELEASE_PROFILE == 'strict' }}
         env:
           STEP_RESULTS: >-
-            {"typed":"${{ steps.typed.outcome }}","clean":"${{ steps.clean.outcome }}","noisy":"${{ steps.noisy.outcome }}","scenarios":"${{ steps.scenarios.outcome }}","browser":"${{ steps.browser.outcome }}","human":"${{ steps.human.outcome }}"}
+            {"typed":"${{ steps.typed.outcome }}","clean":"${{ steps.clean.outcome }}","noisy":"${{ steps.noisy.outcome }}","scenarios":"${{ steps.scenarios.outcome }}","browser":"${{ steps.browser.outcome }}","human":"skipped"}
         run: python eval/release_gate.py --tasks eval/tasks/benchmark_tasks.json --steps-json "$STEP_RESULTS"
 
       - name: Stop server

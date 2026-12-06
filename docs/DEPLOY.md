@@ -45,11 +45,11 @@ gcloud run services delete vaaniseva --region asia-south1
 1. Open the deployed app → **Benchmark recorder**.
 2. Set your speaker ID (for example `spk-kartik`), tick the consent box, and record all 18 lines in a quiet room.
 3. Click **Download my recordings (.zip)** and unzip it. You get a folder named after your speaker ID.
-4. On GitHub, open the `eval/audio_human/` folder. Create it with **Add file → Create new file**, typing `eval/audio_human/README.md` as the name.
-5. Click **Add file → Upload files** and drag in your speaker folder. Commit to a new branch and open a pull request.
+4. Stage the downloaded folder in approved access-controlled private storage outside Git.
+5. Follow the private benchmark runner instructions in `docs/BENCHMARK.md`.
 6. After it is merged, the **Live integration** workflow benchmarks every speaker folder, clean and at 10 dB noise. Results appear as `ci-human-<speaker>-clean` and `ci-human-<speaker>-snr10` in the run summary.
 
-Recordings on the deployed app are temporary (the instance's memory), so download them before redeploying. Keep the repository private: these are your team's real voices.
+Recordings on the deployed app are temporary (the instance's memory), so download them before redeploying. Never commit these recordings to Git; remove private exports on withdrawal or expiry.
 
 VS-31 replaces CREATE_FHIR_STORE with a separate approved provisioning script and explicit runtime settings for an existing store. Keep local by default. For the candidate configuration and dedicated service-account permissions see CLOUD_FHIR.md; no cloud provisioning is performed by normal CI.
 

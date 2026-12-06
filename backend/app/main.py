@@ -435,7 +435,11 @@ async def eval_upload(task_id: str, turn: int, request: Request, speaker: str = 
 @app.delete("/api/eval/recordings")
 async def eval_delete(speaker: str):
     root = _speaker_dir(speaker)
-    shutil.rmtree(root, ignore_errors=True)
+    if root.exists():
+        try:
+            shutil.rmtree(root)
+        except OSError:
+            raise HTTPException(503, "recording deletion incomplete; retry or contact the evaluation owner")
     return {"ok": True, "scope": "current workspace only"}
 
 

@@ -16,7 +16,7 @@ export default function Recorder() {
     if (speaker.length >= 1) load()
   }, [speaker])
   useEffect(() => {
-    setConsent(false); setTakes({})
+    setConsent(false); setTakes(old => { Object.values(old).forEach(t => URL.revokeObjectURL(t.url)); return {} })
     return () => { rec.current?.stop().catch(() => {}) }
   }, [speaker])
 
@@ -58,7 +58,7 @@ export default function Recorder() {
   const erase = async () => {
     if (!window.confirm('Delete this speaker slot from the current workspace? Exported copies must be deleted separately.')) return
     const r = await fetch('/api/eval/recordings?speaker=' + encodeURIComponent(speaker), { method: 'DELETE' })
-    if (r.ok) { setTakes({}); setConsent(false); setMsg('Deleted workspace recordings. Remove exported copies separately.'); load() }
+    if (r.ok) { setTakes(old => { Object.values(old).forEach(t => URL.revokeObjectURL(t.url)); return {} }); setConsent(false); setMsg('Deleted workspace recordings. Remove exported copies separately.'); load() }
     else setMsg('Deletion failed')
   }
   const done = tasks.reduce((n, t) => n + t.recorded.filter(Boolean).length, 0)
