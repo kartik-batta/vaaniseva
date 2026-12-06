@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "version": "vs32-1",
+  "dataset": "benchmark_tasks.json",
+  "status": "scripted_synthetic_tasks_only",
+  "ruleset": "prototype-vs27-1",
+  "splits": {
+    "development": 30,
+    "held_out": 30
+  },
+  "human_target": 30,
+  "noise": {
+    "source": "synthetic_courtyard",
+    "seed": 7,
+    "snr_db": [
+      0,
+      5,
+      10,
+      20
+    ],
+    "sample_rate": 16000
+  },
+  "recording_slots": [
+    "dev-01",
+    "dev-02",
+    "dev-03",
+    "held-01",
+    "held-02",
+    "held-03"
+  ],
+  "note": "No recorded speakers or measured outcomes. Held-out is a protocol label, not secret data; freeze before model tuning."
+}

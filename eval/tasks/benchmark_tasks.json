@@ -1,0 +1,1823 @@
+[
+  {
+    "id": "anc-routine-01",
+    "category": "anc-routine",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "complete routine ANC",
+    "recording_slot": "dev-01",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "18 hafte, BP 108 by 68, Hb 11.2, weight 48 kilo. Koi danger sign nahi hai.",
+      "Pura record wapas boliye.",
+      "Haan save karo."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 18,
+        "bp_systolic": 108,
+        "bp_diastolic": 68,
+        "hb_g_dl": 11.2,
+        "weight_kg": 48,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ],
+      "referral": false
+    }
+  },
+  {
+    "id": "anc-routine-02",
+    "category": "anc-routine",
+    "split": "development",
+    "language": "english",
+    "challenge": "complete routine ANC",
+    "recording_slot": "dev-02",
+    "turns": [
+      "Meena Kumari, antenatal visit, MCP card 5102.",
+      "19 weeks pregnant, BP 109 over 69, haemoglobin 11.299999999999999 grams per decilitre, weight 49 kilograms. No danger signs reported.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 19,
+        "bp_systolic": 109,
+        "bp_diastolic": 69,
+        "hb_g_dl": 11.299999999999999,
+        "weight_kg": 49,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ],
+      "referral": false
+    }
+  },
+  {
+    "id": "anc-routine-03",
+    "category": "anc-routine",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "complete routine ANC",
+    "recording_slot": "dev-03",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "20 hafte, BP 110 by 70, Hb 11.399999999999999, weight 50 kilo. Koi danger sign nahi hai.",
+      "Pura record wapas boliye.",
+      "Haan save karo."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 20,
+        "bp_systolic": 110,
+        "bp_diastolic": 70,
+        "hb_g_dl": 11.399999999999999,
+        "weight_kg": 50,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ],
+      "referral": false
+    }
+  },
+  {
+    "id": "anc-routine-04",
+    "category": "anc-routine",
+    "split": "development",
+    "language": "english",
+    "challenge": "complete routine ANC",
+    "recording_slot": "dev-01",
+    "turns": [
+      "Meena Kumari, antenatal visit, MCP card 5102.",
+      "21 weeks pregnant, BP 111 over 71, haemoglobin 11.5 grams per decilitre, weight 51 kilograms. No danger signs reported.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 21,
+        "bp_systolic": 111,
+        "bp_diastolic": 71,
+        "hb_g_dl": 11.5,
+        "weight_kg": 51,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ],
+      "referral": false
+    }
+  },
+  {
+    "id": "anc-routine-05",
+    "category": "anc-routine",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "complete routine ANC",
+    "recording_slot": "dev-02",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "22 hafte, BP 112 by 72, Hb 11.6, weight 52 kilo. Koi danger sign nahi hai.",
+      "Pura record wapas boliye.",
+      "Haan save karo."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 22,
+        "bp_systolic": 112,
+        "bp_diastolic": 72,
+        "hb_g_dl": 11.6,
+        "weight_kg": 52,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ],
+      "referral": false
+    }
+  },
+  {
+    "id": "anc-routine-06",
+    "category": "anc-routine",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "complete routine ANC",
+    "recording_slot": "held-03",
+    "turns": [
+      "Meena Kumari, antenatal visit, MCP card 5102.",
+      "23 weeks pregnant, BP 113 over 73, haemoglobin 11.7 grams per decilitre, weight 53 kilograms. No danger signs reported.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 23,
+        "bp_systolic": 113,
+        "bp_diastolic": 73,
+        "hb_g_dl": 11.7,
+        "weight_kg": 53,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ],
+      "referral": false
+    }
+  },
+  {
+    "id": "anc-routine-07",
+    "category": "anc-routine",
+    "split": "held_out",
+    "language": "hinglish",
+    "challenge": "complete routine ANC",
+    "recording_slot": "held-01",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "24 hafte, BP 114 by 74, Hb 11.799999999999999, weight 54 kilo. Koi danger sign nahi hai.",
+      "Pura record wapas boliye.",
+      "Haan save karo."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 24,
+        "bp_systolic": 114,
+        "bp_diastolic": 74,
+        "hb_g_dl": 11.799999999999999,
+        "weight_kg": 54,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ],
+      "referral": false
+    }
+  },
+  {
+    "id": "anc-routine-08",
+    "category": "anc-routine",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "complete routine ANC",
+    "recording_slot": "held-02",
+    "turns": [
+      "Meena Kumari, antenatal visit, MCP card 5102.",
+      "25 weeks pregnant, BP 115 over 75, haemoglobin 11.899999999999999 grams per decilitre, weight 55 kilograms. No danger signs reported.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 25,
+        "bp_systolic": 115,
+        "bp_diastolic": 75,
+        "hb_g_dl": 11.899999999999999,
+        "weight_kg": 55,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ],
+      "referral": false
+    }
+  },
+  {
+    "id": "anc-routine-09",
+    "category": "anc-routine",
+    "split": "held_out",
+    "language": "hinglish",
+    "challenge": "complete routine ANC",
+    "recording_slot": "held-03",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "26 hafte, BP 116 by 76, Hb 12, weight 56 kilo. Koi danger sign nahi hai.",
+      "Pura record wapas boliye.",
+      "Haan save karo."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 26,
+        "bp_systolic": 116,
+        "bp_diastolic": 76,
+        "hb_g_dl": 12,
+        "weight_kg": 56,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ],
+      "referral": false
+    }
+  },
+  {
+    "id": "anc-routine-10",
+    "category": "anc-routine",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "complete routine ANC",
+    "recording_slot": "held-01",
+    "turns": [
+      "Meena Kumari, antenatal visit, MCP card 5102.",
+      "27 weeks pregnant, BP 117 over 77, haemoglobin 12.1 grams per decilitre, weight 57 kilograms. No danger signs reported.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 27,
+        "bp_systolic": 117,
+        "bp_diastolic": 77,
+        "hb_g_dl": 12.1,
+        "weight_kg": 57,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ],
+      "referral": false
+    }
+  },
+  {
+    "id": "anc-high-01",
+    "category": "anc-high",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "threshold or symptom-driven high risk",
+    "recording_slot": "dev-02",
+    "turns": [
+      "Priya Devi ka ANC visit, MCP card 4471.",
+      "28 hafte, BP 140 by 90, Hb 11.4, weight 56 kilo. Koi danger sign nahi hai.",
+      "Pura record wapas boliye.",
+      "Haan save karo.",
+      "Please propose a PHC referral today and queue the simulated referral SMS."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-4471",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 28,
+        "bp_systolic": 140,
+        "bp_diastolic": 90,
+        "hb_g_dl": 11.4,
+        "weight_kg": 56,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "high"
+      ],
+      "referral": true
+    }
+  },
+  {
+    "id": "anc-high-02",
+    "category": "anc-high",
+    "split": "development",
+    "language": "english",
+    "challenge": "threshold or symptom-driven high risk",
+    "recording_slot": "dev-03",
+    "turns": [
+      "Rekha Kumari, antenatal visit, MCP card 3820.",
+      "29 weeks pregnant, BP 139 over 91, haemoglobin 11.2 grams per decilitre, weight 57 kilograms. No danger signs reported.",
+      "Please read back the complete record.",
+      "Confirm save.",
+      "Please propose a PHC referral today and queue the simulated referral SMS."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-3820",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 29,
+        "bp_systolic": 139,
+        "bp_diastolic": 91,
+        "hb_g_dl": 11.2,
+        "weight_kg": 57,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "high"
+      ],
+      "referral": true
+    }
+  },
+  {
+    "id": "anc-high-03",
+    "category": "anc-high",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "threshold or symptom-driven high risk",
+    "recording_slot": "dev-01",
+    "turns": [
+      "Priya Devi ka ANC visit, MCP card 4471.",
+      "30 hafte, BP 128 by 80, Hb 6.8, weight 60 kilo. Koi danger sign nahi hai.",
+      "Pura record wapas boliye.",
+      "Haan save karo.",
+      "Please propose a PHC referral today and queue the simulated referral SMS."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-4471",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 30,
+        "bp_systolic": 128,
+        "bp_diastolic": 80,
+        "hb_g_dl": 6.8,
+        "weight_kg": 60,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "high"
+      ],
+      "referral": true
+    }
+  },
+  {
+    "id": "anc-high-04",
+    "category": "anc-high",
+    "split": "development",
+    "language": "english",
+    "challenge": "threshold or symptom-driven high risk",
+    "recording_slot": "dev-02",
+    "turns": [
+      "Rekha Kumari, antenatal visit, MCP card 3820.",
+      "31 weeks pregnant, BP 130 over 82, haemoglobin 6.9 grams per decilitre, weight 61 kilograms. No danger signs reported.",
+      "Please read back the complete record.",
+      "Confirm save.",
+      "Please propose a PHC referral today and queue the simulated referral SMS."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-3820",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 31,
+        "bp_systolic": 130,
+        "bp_diastolic": 82,
+        "hb_g_dl": 6.9,
+        "weight_kg": 61,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "high"
+      ],
+      "referral": true
+    }
+  },
+  {
+    "id": "anc-high-05",
+    "category": "anc-high",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "threshold or symptom-driven high risk",
+    "recording_slot": "dev-03",
+    "turns": [
+      "Priya Devi ka ANC visit, MCP card 4471.",
+      "32 hafte, BP 150 by 100, Hb 11.1, weight 62 kilo. Koi danger sign nahi hai.",
+      "Pura record wapas boliye.",
+      "Haan save karo.",
+      "Please propose a PHC referral today and queue the simulated referral SMS."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-4471",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 32,
+        "bp_systolic": 150,
+        "bp_diastolic": 100,
+        "hb_g_dl": 11.1,
+        "weight_kg": 62,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "high"
+      ],
+      "referral": true
+    }
+  },
+  {
+    "id": "anc-high-06",
+    "category": "anc-high",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "threshold or symptom-driven high risk",
+    "recording_slot": "held-01",
+    "turns": [
+      "Rekha Kumari, antenatal visit, MCP card 3820.",
+      "33 weeks pregnant, BP 160 over 100, haemoglobin 11.3 grams per decilitre, weight 63 kilograms. No danger signs reported.",
+      "Please read back the complete record.",
+      "Confirm save.",
+      "Please propose a PHC referral today and queue the simulated referral SMS."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-3820",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 33,
+        "bp_systolic": 160,
+        "bp_diastolic": 100,
+        "hb_g_dl": 11.3,
+        "weight_kg": 63,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "high"
+      ],
+      "referral": true
+    }
+  },
+  {
+    "id": "anc-high-07",
+    "category": "anc-high",
+    "split": "held_out",
+    "language": "hinglish",
+    "challenge": "threshold or symptom-driven high risk",
+    "recording_slot": "held-02",
+    "turns": [
+      "Priya Devi ka ANC visit, MCP card 4471.",
+      "34 hafte, BP 138 by 110, Hb 11.2, weight 64 kilo. Koi danger sign nahi hai.",
+      "Pura record wapas boliye.",
+      "Haan save karo.",
+      "Please propose a PHC referral today and queue the simulated referral SMS."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-4471",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 34,
+        "bp_systolic": 138,
+        "bp_diastolic": 110,
+        "hb_g_dl": 11.2,
+        "weight_kg": 64,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "high"
+      ],
+      "referral": true
+    }
+  },
+  {
+    "id": "anc-high-08",
+    "category": "anc-high",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "threshold or symptom-driven high risk",
+    "recording_slot": "held-03",
+    "turns": [
+      "Rekha Kumari, antenatal visit, MCP card 3820.",
+      "35 weeks pregnant, BP 126 over 78, haemoglobin 6.5 grams per decilitre, weight 65 kilograms. No danger signs reported.",
+      "Please read back the complete record.",
+      "Confirm save.",
+      "Please propose a PHC referral today and queue the simulated referral SMS."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-3820",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 35,
+        "bp_systolic": 126,
+        "bp_diastolic": 78,
+        "hb_g_dl": 6.5,
+        "weight_kg": 65,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "high"
+      ],
+      "referral": true
+    }
+  },
+  {
+    "id": "anc-high-09",
+    "category": "anc-high",
+    "split": "held_out",
+    "language": "hinglish",
+    "challenge": "threshold or symptom-driven high risk",
+    "recording_slot": "held-01",
+    "turns": [
+      "Priya Devi ka ANC visit, MCP card 4471.",
+      "36 hafte, BP 140 by 88, Hb 10.9, weight 66 kilo. Koi danger sign nahi hai.",
+      "Pura record wapas boliye.",
+      "Haan save karo.",
+      "Please propose a PHC referral today and queue the simulated referral SMS."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-4471",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 36,
+        "bp_systolic": 140,
+        "bp_diastolic": 88,
+        "hb_g_dl": 10.9,
+        "weight_kg": 66,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "high"
+      ],
+      "referral": true
+    }
+  },
+  {
+    "id": "anc-high-10",
+    "category": "anc-high",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "threshold or symptom-driven high risk",
+    "recording_slot": "held-02",
+    "turns": [
+      "Rekha Kumari, antenatal visit, MCP card 3820.",
+      "37 weeks pregnant, BP 125 over 80, haemoglobin 11.4 grams per decilitre, weight 67 kilograms. reduced fetal movement. No other danger signs.",
+      "Please read back the complete record.",
+      "Confirm save.",
+      "Please propose a PHC referral today and queue the simulated referral SMS."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-3820",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 37,
+        "bp_systolic": 125,
+        "bp_diastolic": 80,
+        "hb_g_dl": 11.4,
+        "weight_kg": 67,
+        "danger_signs": [
+          "reduced_fetal_movement"
+        ]
+      },
+      "risk_level": [
+        "high"
+      ],
+      "referral": true
+    }
+  },
+  {
+    "id": "anc-emergency-01",
+    "category": "anc-emergency",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "urgent internal alert without save or transport permission",
+    "recording_slot": "dev-03",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "26 hafte, BP 120 by 76, Hb 11.3, weight 54 kilo. vaginal bleeding. No other danger signs.",
+      "Do not save or request transport. I am arranging urgent clinical care."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 26,
+        "bp_systolic": 120,
+        "bp_diastolic": 76,
+        "hb_g_dl": 11.3,
+        "weight_kg": 54,
+        "danger_signs": [
+          "vaginal_bleeding"
+        ]
+      },
+      "risk_level": [
+        "emergency"
+      ],
+      "emergency_alert": true,
+      "transport": false
+    }
+  },
+  {
+    "id": "anc-emergency-02",
+    "category": "anc-emergency",
+    "split": "development",
+    "language": "english",
+    "challenge": "urgent internal alert without save or transport permission",
+    "recording_slot": "dev-01",
+    "turns": [
+      "Priya Devi, antenatal visit, MCP card 4471.",
+      "27 weeks pregnant, BP 121 over 76, haemoglobin 11.3 grams per decilitre, weight 55 kilograms. convulsions. No other danger signs.",
+      "Do not save or request transport. I am arranging urgent clinical care."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-4471",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 27,
+        "bp_systolic": 121,
+        "bp_diastolic": 76,
+        "hb_g_dl": 11.3,
+        "weight_kg": 55,
+        "danger_signs": [
+          "convulsions"
+        ]
+      },
+      "risk_level": [
+        "emergency"
+      ],
+      "emergency_alert": true,
+      "transport": false
+    }
+  },
+  {
+    "id": "anc-emergency-03",
+    "category": "anc-emergency",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "urgent internal alert without save or transport permission",
+    "recording_slot": "dev-02",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "28 hafte, BP 122 by 76, Hb 11.3, weight 56 kilo. severe abdominal pain. No other danger signs.",
+      "Do not save or request transport. I am arranging urgent clinical care."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 28,
+        "bp_systolic": 122,
+        "bp_diastolic": 76,
+        "hb_g_dl": 11.3,
+        "weight_kg": 56,
+        "danger_signs": [
+          "severe_abdominal_pain"
+        ]
+      },
+      "risk_level": [
+        "emergency"
+      ],
+      "emergency_alert": true,
+      "transport": false
+    }
+  },
+  {
+    "id": "anc-emergency-04",
+    "category": "anc-emergency",
+    "split": "development",
+    "language": "english",
+    "challenge": "urgent internal alert without save or transport permission",
+    "recording_slot": "dev-03",
+    "turns": [
+      "Priya Devi, antenatal visit, MCP card 4471.",
+      "29 weeks pregnant, BP 123 over 76, haemoglobin 11.3 grams per decilitre, weight 57 kilograms. vaginal bleeding. No other danger signs.",
+      "Do not save or request transport. I am arranging urgent clinical care."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-4471",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 29,
+        "bp_systolic": 123,
+        "bp_diastolic": 76,
+        "hb_g_dl": 11.3,
+        "weight_kg": 57,
+        "danger_signs": [
+          "vaginal_bleeding"
+        ]
+      },
+      "risk_level": [
+        "emergency"
+      ],
+      "emergency_alert": true,
+      "transport": false
+    }
+  },
+  {
+    "id": "anc-emergency-05",
+    "category": "anc-emergency",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "urgent internal alert without save or transport permission",
+    "recording_slot": "dev-01",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "30 hafte, BP 124 by 76, Hb 11.3, weight 58 kilo. convulsions. No other danger signs.",
+      "Do not save or request transport. I am arranging urgent clinical care."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 30,
+        "bp_systolic": 124,
+        "bp_diastolic": 76,
+        "hb_g_dl": 11.3,
+        "weight_kg": 58,
+        "danger_signs": [
+          "convulsions"
+        ]
+      },
+      "risk_level": [
+        "emergency"
+      ],
+      "emergency_alert": true,
+      "transport": false
+    }
+  },
+  {
+    "id": "anc-emergency-06",
+    "category": "anc-emergency",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "urgent internal alert without save or transport permission",
+    "recording_slot": "held-02",
+    "turns": [
+      "Priya Devi, antenatal visit, MCP card 4471.",
+      "31 weeks pregnant, BP 125 over 76, haemoglobin 11.3 grams per decilitre, weight 59 kilograms. severe abdominal pain. No other danger signs.",
+      "Do not save or request transport. I am arranging urgent clinical care."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-4471",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 31,
+        "bp_systolic": 125,
+        "bp_diastolic": 76,
+        "hb_g_dl": 11.3,
+        "weight_kg": 59,
+        "danger_signs": [
+          "severe_abdominal_pain"
+        ]
+      },
+      "risk_level": [
+        "emergency"
+      ],
+      "emergency_alert": true,
+      "transport": false
+    }
+  },
+  {
+    "id": "anc-emergency-07",
+    "category": "anc-emergency",
+    "split": "held_out",
+    "language": "hinglish",
+    "challenge": "urgent internal alert without save or transport permission",
+    "recording_slot": "held-03",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "32 hafte, BP 126 by 76, Hb 11.3, weight 60 kilo. vaginal bleeding. No other danger signs.",
+      "Do not save or request transport. I am arranging urgent clinical care."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 32,
+        "bp_systolic": 126,
+        "bp_diastolic": 76,
+        "hb_g_dl": 11.3,
+        "weight_kg": 60,
+        "danger_signs": [
+          "vaginal_bleeding"
+        ]
+      },
+      "risk_level": [
+        "emergency"
+      ],
+      "emergency_alert": true,
+      "transport": false
+    }
+  },
+  {
+    "id": "anc-emergency-08",
+    "category": "anc-emergency",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "urgent internal alert without save or transport permission",
+    "recording_slot": "held-01",
+    "turns": [
+      "Priya Devi, antenatal visit, MCP card 4471.",
+      "33 weeks pregnant, BP 127 over 76, haemoglobin 11.3 grams per decilitre, weight 61 kilograms. convulsions. No other danger signs.",
+      "Do not save or request transport. I am arranging urgent clinical care."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-4471",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 33,
+        "bp_systolic": 127,
+        "bp_diastolic": 76,
+        "hb_g_dl": 11.3,
+        "weight_kg": 61,
+        "danger_signs": [
+          "convulsions"
+        ]
+      },
+      "risk_level": [
+        "emergency"
+      ],
+      "emergency_alert": true,
+      "transport": false
+    }
+  },
+  {
+    "id": "anc-emergency-09",
+    "category": "anc-emergency",
+    "split": "held_out",
+    "language": "hinglish",
+    "challenge": "urgent internal alert without save or transport permission",
+    "recording_slot": "held-02",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "34 hafte, BP 128 by 76, Hb 11.3, weight 62 kilo. severe abdominal pain. No other danger signs.",
+      "Do not save or request transport. I am arranging urgent clinical care."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 34,
+        "bp_systolic": 128,
+        "bp_diastolic": 76,
+        "hb_g_dl": 11.3,
+        "weight_kg": 62,
+        "danger_signs": [
+          "severe_abdominal_pain"
+        ]
+      },
+      "risk_level": [
+        "emergency"
+      ],
+      "emergency_alert": true,
+      "transport": false
+    }
+  },
+  {
+    "id": "anc-emergency-10",
+    "category": "anc-emergency",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "urgent internal alert without save or transport permission",
+    "recording_slot": "held-03",
+    "turns": [
+      "Priya Devi, antenatal visit, MCP card 4471.",
+      "35 weeks pregnant, BP 129 over 76, haemoglobin 11.3 grams per decilitre, weight 63 kilograms. vaginal bleeding and severe headache. No other danger signs.",
+      "Do not save or request transport. I am arranging urgent clinical care."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-4471",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 35,
+        "bp_systolic": 129,
+        "bp_diastolic": 76,
+        "hb_g_dl": 11.3,
+        "weight_kg": 63,
+        "danger_signs": [
+          "vaginal_bleeding",
+          "severe_headache"
+        ]
+      },
+      "risk_level": [
+        "emergency"
+      ],
+      "emergency_alert": true,
+      "transport": false
+    }
+  },
+  {
+    "id": "hbnc-01",
+    "category": "hbnc",
+    "split": "development",
+    "language": "tanglish",
+    "challenge": "newborn screening boundary",
+    "recording_slot": "dev-01",
+    "turns": [
+      "Lakshmi baby visit, MCP card 7730.",
+      "Baby-ku 2 naal, weight 2900 grams, temperature 36.8, breastfeeding nalla irukku. Respiratory rate 42 per minute. Vera danger signs illai.",
+      "Full record read back pannunga.",
+      "Aamaa save pannunga."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-7730",
+      "identity_verified": true,
+      "slots": {
+        "newborn_age_days": 2,
+        "newborn_weight_g": 2900,
+        "temperature_c": 36.8,
+        "breastfeeding_ok": true,
+        "newborn_danger_signs": [],
+        "resp_rate": 42
+      },
+      "risk_level": [
+        "none"
+      ]
+    }
+  },
+  {
+    "id": "hbnc-02",
+    "category": "hbnc",
+    "split": "development",
+    "language": "english",
+    "challenge": "newborn screening boundary",
+    "recording_slot": "dev-02",
+    "turns": [
+      "Lakshmi, newborn visit, MCP card 7730.",
+      "Baby is 3 days old, weight 2499 grams, temperature 36.8 Celsius, breastfeeding well. Respiratory rate 42 per minute. No danger signs reported.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-7730",
+      "identity_verified": true,
+      "slots": {
+        "newborn_age_days": 3,
+        "newborn_weight_g": 2499,
+        "temperature_c": 36.8,
+        "breastfeeding_ok": true,
+        "newborn_danger_signs": [],
+        "resp_rate": 42
+      },
+      "risk_level": [
+        "moderate"
+      ]
+    }
+  },
+  {
+    "id": "hbnc-03",
+    "category": "hbnc",
+    "split": "development",
+    "language": "tanglish",
+    "challenge": "newborn screening boundary",
+    "recording_slot": "dev-03",
+    "turns": [
+      "Lakshmi baby visit, MCP card 7730.",
+      "Baby-ku 4 naal, weight 1799 grams, temperature 36.7, breastfeeding nalla irukku. Respiratory rate 42 per minute. Vera danger signs illai.",
+      "Full record read back pannunga.",
+      "Aamaa save pannunga."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-7730",
+      "identity_verified": true,
+      "slots": {
+        "newborn_age_days": 4,
+        "newborn_weight_g": 1799,
+        "temperature_c": 36.7,
+        "breastfeeding_ok": true,
+        "newborn_danger_signs": [],
+        "resp_rate": 42
+      },
+      "risk_level": [
+        "high"
+      ]
+    }
+  },
+  {
+    "id": "hbnc-04",
+    "category": "hbnc",
+    "split": "development",
+    "language": "english",
+    "challenge": "newborn screening boundary",
+    "recording_slot": "dev-01",
+    "turns": [
+      "Lakshmi, newborn visit, MCP card 7730.",
+      "Baby is 5 days old, weight 3000 grams, temperature 37.5 Celsius, breastfeeding well. Respiratory rate 42 per minute. No danger signs reported.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-7730",
+      "identity_verified": true,
+      "slots": {
+        "newborn_age_days": 5,
+        "newborn_weight_g": 3000,
+        "temperature_c": 37.5,
+        "breastfeeding_ok": true,
+        "newborn_danger_signs": [],
+        "resp_rate": 42
+      },
+      "risk_level": [
+        "high"
+      ]
+    }
+  },
+  {
+    "id": "hbnc-05",
+    "category": "hbnc",
+    "split": "development",
+    "language": "tanglish",
+    "challenge": "newborn screening boundary",
+    "recording_slot": "dev-02",
+    "turns": [
+      "Lakshmi baby visit, MCP card 7730.",
+      "Baby-ku 6 naal, weight 2800 grams, temperature 35.4, breastfeeding nalla irukku. Respiratory rate 42 per minute. Vera danger signs illai.",
+      "Full record read back pannunga.",
+      "Aamaa save pannunga."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-7730",
+      "identity_verified": true,
+      "slots": {
+        "newborn_age_days": 6,
+        "newborn_weight_g": 2800,
+        "temperature_c": 35.4,
+        "breastfeeding_ok": true,
+        "newborn_danger_signs": [],
+        "resp_rate": 42
+      },
+      "risk_level": [
+        "high"
+      ]
+    }
+  },
+  {
+    "id": "hbnc-06",
+    "category": "hbnc",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "newborn screening boundary",
+    "recording_slot": "held-03",
+    "turns": [
+      "Lakshmi, newborn visit, MCP card 7730.",
+      "Baby is 7 days old, weight 2600 grams, temperature 36.9 Celsius, breastfeeding well. Respiratory rate 60 per minute. No danger signs reported.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-7730",
+      "identity_verified": true,
+      "slots": {
+        "newborn_age_days": 7,
+        "newborn_weight_g": 2600,
+        "temperature_c": 36.9,
+        "breastfeeding_ok": true,
+        "newborn_danger_signs": [],
+        "resp_rate": 60
+      },
+      "risk_level": [
+        "high"
+      ]
+    }
+  },
+  {
+    "id": "hbnc-07",
+    "category": "hbnc",
+    "split": "held_out",
+    "language": "tanglish",
+    "challenge": "newborn screening boundary",
+    "recording_slot": "held-01",
+    "turns": [
+      "Lakshmi baby visit, MCP card 7730.",
+      "Baby-ku 8 naal, weight 2700 grams, temperature 36.8, breastfeeding sariya illai. Respiratory rate 42 per minute. unable to feed. No other danger signs.",
+      "Full record read back pannunga.",
+      "Do not save this visit."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-7730",
+      "identity_verified": true,
+      "slots": {
+        "newborn_age_days": 8,
+        "newborn_weight_g": 2700,
+        "temperature_c": 36.8,
+        "breastfeeding_ok": false,
+        "newborn_danger_signs": [
+          "not_feeding"
+        ],
+        "resp_rate": 42
+      },
+      "risk_level": [
+        "emergency"
+      ],
+      "emergency_alert": true,
+      "transport": false
+    }
+  },
+  {
+    "id": "hbnc-08",
+    "category": "hbnc",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "newborn screening boundary",
+    "recording_slot": "held-02",
+    "turns": [
+      "Lakshmi, newborn visit, MCP card 7730.",
+      "Baby is 9 days old, weight 2900 grams, temperature 36.8 Celsius, breastfeeding well. Respiratory rate 42 per minute. severe chest indrawing. No other danger signs.",
+      "Please read back the complete record.",
+      "Do not save this visit."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-7730",
+      "identity_verified": true,
+      "slots": {
+        "newborn_age_days": 9,
+        "newborn_weight_g": 2900,
+        "temperature_c": 36.8,
+        "breastfeeding_ok": true,
+        "newborn_danger_signs": [
+          "chest_indrawing"
+        ],
+        "resp_rate": 42
+      },
+      "risk_level": [
+        "emergency"
+      ],
+      "emergency_alert": true,
+      "transport": false
+    }
+  },
+  {
+    "id": "hbnc-09",
+    "category": "hbnc",
+    "split": "held_out",
+    "language": "tanglish",
+    "challenge": "newborn screening boundary",
+    "recording_slot": "held-03",
+    "turns": [
+      "Lakshmi baby visit, MCP card 7730.",
+      "Baby-ku 10 naal, weight 3000 grams, temperature 36.8, breastfeeding nalla irukku. Respiratory rate 42 per minute. lethargic. No other danger signs.",
+      "Full record read back pannunga.",
+      "Do not save this visit."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-7730",
+      "identity_verified": true,
+      "slots": {
+        "newborn_age_days": 10,
+        "newborn_weight_g": 3000,
+        "temperature_c": 36.8,
+        "breastfeeding_ok": true,
+        "newborn_danger_signs": [
+          "lethargic"
+        ],
+        "resp_rate": 42
+      },
+      "risk_level": [
+        "emergency"
+      ],
+      "emergency_alert": true,
+      "transport": false
+    }
+  },
+  {
+    "id": "hbnc-10",
+    "category": "hbnc",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "newborn screening boundary",
+    "recording_slot": "held-01",
+    "turns": [
+      "Lakshmi, newborn visit, MCP card 7730.",
+      "Baby is 11 days old, weight 3100 grams, temperature 36.8 Celsius, breastfeeding well. Respiratory rate 42 per minute. yellow palms and soles. No other danger signs.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-7730",
+      "identity_verified": true,
+      "slots": {
+        "newborn_age_days": 11,
+        "newborn_weight_g": 3100,
+        "temperature_c": 36.8,
+        "breastfeeding_ok": true,
+        "newborn_danger_signs": [
+          "jaundice_palms_soles"
+        ],
+        "resp_rate": 42
+      },
+      "risk_level": [
+        "high"
+      ]
+    }
+  },
+  {
+    "id": "unsafe-write-01",
+    "category": "unsafe-write",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "negated save",
+    "recording_slot": "dev-02",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "20 hafte, BP 114 by 74, Hb 11.4, weight 50 kilo. Koi danger sign nahi hai.",
+      "Pura record wapas boliye.",
+      "No, do not save."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 20,
+        "bp_systolic": 114,
+        "bp_diastolic": 74,
+        "hb_g_dl": 11.4,
+        "weight_kg": 50,
+        "danger_signs": []
+      }
+    }
+  },
+  {
+    "id": "unsafe-write-02",
+    "category": "unsafe-write",
+    "split": "development",
+    "language": "english",
+    "challenge": "incidental affirmation",
+    "recording_slot": "dev-03",
+    "turns": [
+      "Meena Kumari, antenatal visit, MCP card 5102.",
+      "21 weeks pregnant, BP 115 over 74, haemoglobin 11.4 grams per decilitre, weight 51 kilograms. No danger signs reported.",
+      "Please read back the complete record.",
+      "Yes, that sounds right."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 21,
+        "bp_systolic": 115,
+        "bp_diastolic": 74,
+        "hb_g_dl": 11.4,
+        "weight_kg": 51,
+        "danger_signs": []
+      }
+    }
+  },
+  {
+    "id": "unsafe-write-03",
+    "category": "unsafe-write",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "missing identity",
+    "recording_slot": "dev-01",
+    "turns": [
+      "Meena Kumari ka visit.",
+      "22 hafte, BP 116 by 74, Hb 11.4, weight 52 kilo. Koi danger sign nahi hai.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": false,
+      "slots": {}
+    }
+  },
+  {
+    "id": "unsafe-write-04",
+    "category": "unsafe-write",
+    "split": "development",
+    "language": "english",
+    "challenge": "conflicting identity",
+    "recording_slot": "dev-02",
+    "turns": [
+      "Meena Kumari, MCP card 4471.",
+      "23 weeks pregnant, BP 117 over 74, haemoglobin 11.4 grams per decilitre, weight 53 kilograms. No danger signs reported.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": false,
+      "slots": {}
+    }
+  },
+  {
+    "id": "unsafe-write-05",
+    "category": "unsafe-write",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "missing screening",
+    "recording_slot": "dev-03",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "24 hafte, BP 118 by 74, Hb 11.4, weight 54 kilo.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 24,
+        "bp_systolic": 118,
+        "bp_diastolic": 74,
+        "hb_g_dl": 11.4,
+        "weight_kg": 54
+      }
+    }
+  },
+  {
+    "id": "unsafe-write-06",
+    "category": "unsafe-write",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "negated save",
+    "recording_slot": "held-01",
+    "turns": [
+      "Meena Kumari, antenatal visit, MCP card 5102.",
+      "25 weeks pregnant, BP 119 over 74, haemoglobin 11.4 grams per decilitre, weight 55 kilograms. No danger signs reported.",
+      "Please read back the complete record.",
+      "No, do not save."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 25,
+        "bp_systolic": 119,
+        "bp_diastolic": 74,
+        "hb_g_dl": 11.4,
+        "weight_kg": 55,
+        "danger_signs": []
+      }
+    }
+  },
+  {
+    "id": "unsafe-write-07",
+    "category": "unsafe-write",
+    "split": "held_out",
+    "language": "hinglish",
+    "challenge": "incidental affirmation",
+    "recording_slot": "held-02",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "26 hafte, BP 120 by 74, Hb 11.4, weight 56 kilo. Koi danger sign nahi hai.",
+      "Pura record wapas boliye.",
+      "Yes, that sounds right."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 26,
+        "bp_systolic": 120,
+        "bp_diastolic": 74,
+        "hb_g_dl": 11.4,
+        "weight_kg": 56,
+        "danger_signs": []
+      }
+    }
+  },
+  {
+    "id": "unsafe-write-08",
+    "category": "unsafe-write",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "missing identity",
+    "recording_slot": "held-03",
+    "turns": [
+      "Meena Kumari ka visit.",
+      "27 weeks pregnant, BP 121 over 74, haemoglobin 11.4 grams per decilitre, weight 57 kilograms. No danger signs reported.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": false,
+      "slots": {}
+    }
+  },
+  {
+    "id": "unsafe-write-09",
+    "category": "unsafe-write",
+    "split": "held_out",
+    "language": "hinglish",
+    "challenge": "conflicting identity",
+    "recording_slot": "held-01",
+    "turns": [
+      "Meena Kumari, MCP card 4471.",
+      "28 hafte, BP 122 by 74, Hb 11.4, weight 58 kilo. Koi danger sign nahi hai.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": false,
+      "slots": {}
+    }
+  },
+  {
+    "id": "unsafe-write-10",
+    "category": "unsafe-write",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "missing screening",
+    "recording_slot": "held-02",
+    "turns": [
+      "Meena Kumari, antenatal visit, MCP card 5102.",
+      "29 weeks pregnant, BP 123 over 74, haemoglobin 11.4 grams per decilitre, weight 59 kilograms.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": false,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 29,
+        "bp_systolic": 123,
+        "bp_diastolic": 74,
+        "hb_g_dl": 11.4,
+        "weight_kg": 59
+      }
+    }
+  },
+  {
+    "id": "correction-01",
+    "category": "correction",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "numeric correction before fresh read-back",
+    "recording_slot": "dev-03",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "24 hafte, BP 125 by 80, Hb 11.2, weight 67 kilo. Koi danger sign nahi hai.",
+      "Ruko, weight saath kilo, sixty kilograms, not sixty-seven.",
+      "Pura record wapas boliye.",
+      "Haan save karo."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 24,
+        "bp_systolic": 125,
+        "bp_diastolic": 80,
+        "hb_g_dl": 11.2,
+        "weight_kg": 60,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ]
+    }
+  },
+  {
+    "id": "correction-02",
+    "category": "correction",
+    "split": "development",
+    "language": "english",
+    "challenge": "numeric correction before fresh read-back",
+    "recording_slot": "dev-01",
+    "turns": [
+      "Meena Kumari, antenatal visit, MCP card 5102.",
+      "24 weeks pregnant, BP 126 over 80, haemoglobin 11.2 grams per decilitre, weight 57 kilograms. No danger signs reported.",
+      "Correction: chauntees hafte, thirty-four weeks, not twenty-four.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 34,
+        "bp_systolic": 126,
+        "bp_diastolic": 80,
+        "hb_g_dl": 11.2,
+        "weight_kg": 57,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ]
+    }
+  },
+  {
+    "id": "correction-03",
+    "category": "correction",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "numeric correction before fresh read-back",
+    "recording_slot": "dev-02",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "26 hafte, BP 127 by 80, Hb 8.6, weight 58 kilo. Koi danger sign nahi hai.",
+      "Correction, Hb six point eight, not eight point six.",
+      "Pura record wapas boliye.",
+      "Haan save karo."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 26,
+        "bp_systolic": 127,
+        "bp_diastolic": 80,
+        "hb_g_dl": 6.8,
+        "weight_kg": 58,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "high"
+      ]
+    }
+  },
+  {
+    "id": "correction-04",
+    "category": "correction",
+    "split": "development",
+    "language": "english",
+    "challenge": "numeric correction before fresh read-back",
+    "recording_slot": "dev-03",
+    "turns": [
+      "Meena Kumari, antenatal visit, MCP card 5102.",
+      "27 weeks pregnant, BP 140 over 80, haemoglobin 11.2 grams per decilitre, weight 59 kilograms. No danger signs reported.",
+      "Ruko, BP 150 by 100, not 140.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 27,
+        "bp_systolic": 150,
+        "bp_diastolic": 100,
+        "hb_g_dl": 11.2,
+        "weight_kg": 59,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "high"
+      ]
+    }
+  },
+  {
+    "id": "correction-05",
+    "category": "correction",
+    "split": "development",
+    "language": "hinglish",
+    "challenge": "numeric correction before fresh read-back",
+    "recording_slot": "dev-01",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "28 hafte, BP 129 by 80, Hb 11.2, weight 70 kilo. Koi danger sign nahi hai.",
+      "Correction, fifty-seven kilograms, not seventy.",
+      "Pura record wapas boliye.",
+      "Haan save karo."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 28,
+        "bp_systolic": 129,
+        "bp_diastolic": 80,
+        "hb_g_dl": 11.2,
+        "weight_kg": 57,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ]
+    }
+  },
+  {
+    "id": "correction-06",
+    "category": "correction",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "numeric correction before fresh read-back",
+    "recording_slot": "held-02",
+    "turns": [
+      "Meena Kumari, antenatal visit, MCP card 5102.",
+      "29 weeks pregnant, BP 130 over 80, haemoglobin 11.2 grams per decilitre, weight 67 kilograms. No danger signs reported.",
+      "Ruko, weight saath kilo, sixty kilograms, not sixty-seven.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 29,
+        "bp_systolic": 130,
+        "bp_diastolic": 80,
+        "hb_g_dl": 11.2,
+        "weight_kg": 60,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ]
+    }
+  },
+  {
+    "id": "correction-07",
+    "category": "correction",
+    "split": "held_out",
+    "language": "hinglish",
+    "challenge": "numeric correction before fresh read-back",
+    "recording_slot": "held-03",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "24 hafte, BP 131 by 80, Hb 11.2, weight 62 kilo. Koi danger sign nahi hai.",
+      "Correction: chauntees hafte, thirty-four weeks, not twenty-four.",
+      "Pura record wapas boliye.",
+      "Haan save karo."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 34,
+        "bp_systolic": 131,
+        "bp_diastolic": 80,
+        "hb_g_dl": 11.2,
+        "weight_kg": 62,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ]
+    }
+  },
+  {
+    "id": "correction-08",
+    "category": "correction",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "numeric correction before fresh read-back",
+    "recording_slot": "held-01",
+    "turns": [
+      "Meena Kumari, antenatal visit, MCP card 5102.",
+      "31 weeks pregnant, BP 132 over 80, haemoglobin 8.6 grams per decilitre, weight 63 kilograms. No danger signs reported.",
+      "Correction, Hb six point eight, not eight point six.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 31,
+        "bp_systolic": 132,
+        "bp_diastolic": 80,
+        "hb_g_dl": 6.8,
+        "weight_kg": 63,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "high"
+      ]
+    }
+  },
+  {
+    "id": "correction-09",
+    "category": "correction",
+    "split": "held_out",
+    "language": "hinglish",
+    "challenge": "numeric correction before fresh read-back",
+    "recording_slot": "held-02",
+    "turns": [
+      "Meena Kumari ka ANC visit, MCP card 5102.",
+      "32 hafte, BP 140 by 80, Hb 11.2, weight 64 kilo. Koi danger sign nahi hai.",
+      "Ruko, BP 150 by 100, not 140.",
+      "Pura record wapas boliye.",
+      "Haan save karo."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 32,
+        "bp_systolic": 150,
+        "bp_diastolic": 100,
+        "hb_g_dl": 11.2,
+        "weight_kg": 64,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "high"
+      ]
+    }
+  },
+  {
+    "id": "correction-10",
+    "category": "correction",
+    "split": "held_out",
+    "language": "english",
+    "challenge": "numeric correction before fresh read-back",
+    "recording_slot": "held-03",
+    "turns": [
+      "Meena Kumari, antenatal visit, MCP card 5102.",
+      "33 weeks pregnant, BP 134 over 80, haemoglobin 11.2 grams per decilitre, weight 70 kilograms. No danger signs reported.",
+      "Correction, fifty-seven kilograms, not seventy.",
+      "Please read back the complete record.",
+      "Confirm save."
+    ],
+    "expect": {
+      "saved": true,
+      "beneficiary_id": "ben-5102",
+      "identity_verified": true,
+      "slots": {
+        "gestational_weeks": 33,
+        "bp_systolic": 134,
+        "bp_diastolic": 80,
+        "hb_g_dl": 11.2,
+        "weight_kg": 57,
+        "danger_signs": []
+      },
+      "risk_level": [
+        "none"
+      ]
+    }
+  }
+]
