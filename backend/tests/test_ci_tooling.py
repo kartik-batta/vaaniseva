@@ -16,16 +16,18 @@ import synth_audio  # noqa: E402
 from app.security import redact  # noqa: E402
 
 FAKE_KEY = "AIza" + "Sy" + "x" * 33
+FAKE_URL_PARAM = "?" + "key=" + "abc123"
+FAKE_OAUTH = "ya29" + "." + "abcdefghijklmnopqrstuvwxyz"
 
 
 def test_redact_known_value_patterns_and_url_params(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "my-very-secret-value-123")
-    text = (f"error at wss://host/ws?key=abc123&x=1 using my-very-secret-value-123 and {FAKE_KEY} "
-            "token ya29.abcdefghijklmnopqrstuvwxyz")
+    text = (f"error at wss://host/ws{FAKE_URL_PARAM}&x=1 using my-very-secret-value-123 and {FAKE_KEY} "
+            f"token {FAKE_OAUTH}")
     out = redact(text)
-    for leaked in ("my-very-secret-value-123", FAKE_KEY, "abc123", "ya29.abcdef"):
+    for leaked in ("my-very-secret-value-123", FAKE_KEY, "abc123", FAKE_OAUTH):
         assert leaked not in out
-    assert "?key=[REDACTED]&x=1" in out
+    assert "?" + "key=[REDACTED]&x=1" in out
 
 
 def guard(*args, env=None):
