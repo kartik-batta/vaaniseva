@@ -20,14 +20,16 @@ if __name__ == "__main__":
     ap.add_argument("--noise", required=True)
     ap.add_argument("--snr", type=float, nargs="+", default=[20, 10, 5, 0])
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--audio-dir", default=str(HERE / "audio"))
     a = ap.parse_args()
+    audio_dir = Path(a.audio_dir)
     noise, sr = sf.read(a.noise, dtype="float32")
     if noise.ndim > 1:
         noise = noise.mean(axis=1)
     assert sr == 16000, "convert the noise file to 16 kHz mono first"
     rng = np.random.default_rng(a.seed)
     count = 0
-    for wav in sorted((HERE / "audio").glob("*/[0-9].wav")) + sorted((HERE / "audio").glob("*/[0-9][0-9].wav")):
+    for wav in sorted(audio_dir.glob("*/[0-9].wav")) + sorted(audio_dir.glob("*/[0-9][0-9].wav")):
         clean, csr = sf.read(wav, dtype="float32")
         assert csr == 16000, f"{wav} is not 16 kHz"
         for snr in a.snr:

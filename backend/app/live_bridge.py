@@ -19,6 +19,7 @@ from google.genai import types
 
 from .config import CUSTOM_VOCABULARY, Settings
 from .prompt import SYSTEM_INSTRUCTION
+from .security import redact
 from .store import Store
 from .tools import ToolRouter, declarations
 
@@ -134,10 +135,10 @@ class LiveBridge:
                 session = await session_cm.__aenter__()
                 break
             except Exception as exc:  # noqa: BLE001 - surface any connect error to the client
-                log.warning("Live connect failed (safe=%s): %s", safe, exc)
+                log.warning("Live connect failed (safe=%s): %s", safe, redact(exc))
                 session_cm = None
                 if safe:
-                    await self.send_json({"type": "error", "message": f"Could not connect to Gemini Live: {exc}"})
+                    await self.send_json({"type": "error", "message": f"Could not connect to Gemini Live: {redact(exc)}"})
                     return
         await self.send_json({"type": "ready", "model": self.s.model, "visit": self.router.state()})
         up = asyncio.create_task(self._uplink(session))
@@ -148,7 +149,7 @@ class LiveBridge:
                 t.cancel()
             for t in done:
                 if t.exception() and not isinstance(t.exception(), (WebSocketDisconnect, asyncio.CancelledError)):
-                    log.error("bridge task failed: %r", t.exception())
+                    log.error("bridge task failed: %s", redact(repr(t.exception())))
         finally:
             with contextlib.suppress(Exception):
                 await session_cm.__aexit__(None, None, None)

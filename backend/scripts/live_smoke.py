@@ -27,6 +27,7 @@ from google.genai import types  # noqa: E402
 
 from app.config import settings  # noqa: E402
 from app.live_bridge import INPUT_MIME, build_config, default_connect  # noqa: E402
+from app.security import redact  # noqa: E402
 from app.store import Store  # noqa: E402
 from app.tools import ToolRouter  # noqa: E402
 
@@ -131,7 +132,7 @@ async def probe(model: str, pcm: bytes | None, noise_pcm: bytes | None) -> dict[
             result["config"] = "safe" if safe else "full"
             break
         except Exception as exc:  # noqa: BLE001
-            result["connect_errors"].append(f"{'safe' if safe else 'full'}: {str(exc)[:300]}")
+            result["connect_errors"].append(f"{'safe' if safe else 'full'}: {redact(exc)[:300]}")
             session_cm = session = None
     if session is None:
         result["works"] = False
@@ -150,7 +151,7 @@ async def probe(model: str, pcm: bytes | None, noise_pcm: bytes | None) -> dict[
         result["works"] = bool(result["text_turn"]["audio_bytes"])
     except Exception as exc:  # noqa: BLE001
         result["works"] = False
-        result["error"] = str(exc)[:300]
+        result["error"] = redact(exc)[:300]
     finally:
         try:
             await session_cm.__aexit__(None, None, None)
