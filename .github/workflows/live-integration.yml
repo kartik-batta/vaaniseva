@@ -66,6 +66,7 @@ jobs:
             || ((github.event.inputs.profile == 'full' || contains(github.event.head_commit.message, '[live:full]'))
                 && 'smoke,text,audio,scenarios,browser')
             || 'text,scenarios' }}
+      APP_LOCAL_DEV: "true"
       DATA_DIR: /tmp/vaaniseva-data
       FRONTEND_DIST: ${{ github.workspace }}/frontend/dist
     steps:

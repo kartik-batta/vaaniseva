@@ -25,6 +25,7 @@ export default function VoiceConsole() {
 
   useEffect(() => {
     fetch('/api/beneficiaries').then((r) => (r.ok ? r.json() : [])).then((x) => setHints(Array.isArray(x) ? x : [])).catch(() => {})
+    return () => { session.current?.stop().catch(() => {}); session.current = null }
   }, [])
   useEffect(() => {
     logEnd.current?.scrollIntoView({ block: 'end' })

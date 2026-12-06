@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { setWorkspace } from './lib/access.js'
 import VoiceConsole from './components/VoiceConsole.jsx'
 import Dashboard from './components/Dashboard.jsx'
 import Recorder from './components/Recorder.jsx'
@@ -8,6 +9,26 @@ import ErrorBoundary from './components/ErrorBoundary.jsx'
 
 export default function App() {
   const [tab, setTab] = useState('voice')
+  const [session, setSession] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [switching, setSwitching] = useState(false)
+  const [error, setError] = useState('')
+  const accept = (s) => { setWorkspace(s.workspace); setSession(s); setTab(s.role === 'anm' ? 'dash' : 'voice'); setSwitching(false); setError('') }
+  useEffect(() => {
+    const expire = () => { setSession(null); setWorkspace('') }
+    window.addEventListener('vaaniseva-auth-required', expire)
+    fetch('/api/session').then(r => r.ok ? r.json() : null).then(s => { if (s) accept(s) }).catch(() => {}).finally(() => setLoading(false))
+    return () => window.removeEventListener('vaaniseva-auth-required', expire)
+  }, [])
+  const logout = async () => {
+    setTab('dash')
+    const r = await fetch('/api/logout', { method: 'POST' })
+    if (r.ok) { setWorkspace(''); setSession(null); setSwitching(false) }
+    else setError('Stop active operations before signing out.')
+  }
+  if (loading) return <p className="muted pad">Loading session…</p>
+  if (!session) return <AccessGate onLogin={accept} />
+  const canCapture = session.role !== 'anm'
   return (
     <div className="app">
       <header className="topbar">
@@ -19,14 +40,16 @@ export default function App() {
           </div>
         </div>
         <nav className="tabs" aria-label="Views">
-          <button className={tab === 'voice' ? 'active' : ''} onClick={() => setTab('voice')}>ASHA voice console</button>
-          <button className={tab === 'notes' ? 'active' : ''} onClick={() => setTab('notes')}>Voice notes</button>
+          {canCapture && <button className={tab === 'voice' ? 'active' : ''} onClick={() => setTab('voice')}>ASHA voice console</button>}
+          {canCapture && <button className={tab === 'notes' ? 'active' : ''} onClick={() => setTab('notes')}>Voice notes</button>}
           <button className={tab === 'dash' ? 'active' : ''} onClick={() => setTab('dash')}>ANM dashboard</button>
-          <button className={tab === 'rec' ? 'active' : ''} onClick={() => setTab('rec')}>Benchmark recorder</button>
+          {session.role === 'admin' && <button className={tab === 'rec' ? 'active' : ''} onClick={() => setTab('rec')}>Benchmark recorder</button>}
+          {session.workspace !== 'local' && <><button onClick={() => { setTab('dash'); setSwitching(true) }}>Switch role</button><button onClick={logout}>Sign out</button></>}
         </nav>
       </header>
-      <main><ErrorBoundary key={tab}>{{ voice: <VoiceConsole />, notes: <VoiceNotes />, dash: <Dashboard />, rec: <Recorder /> }[tab]}</ErrorBoundary></main>
-      <AccessGate />
+      <main><ErrorBoundary key={tab}>{{ voice: <VoiceConsole />, notes: <VoiceNotes />, dash: <Dashboard role={session.role} />, rec: <Recorder /> }[tab]}</ErrorBoundary></main>
+      {error && <p className="issue">{error}</p>}
+      {switching && <AccessGate onLogin={accept} onCancel={() => setSwitching(false)} />}
       <footer className="foot">Prototype with synthetic data. Risk flags come from rules, not the AI; a medical officer makes every clinical decision.</footer>
     </div>
   )

@@ -11,7 +11,7 @@ PATTERNS = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
     re.compile(r"([?&](?:key|access_token)=)[^&\s\"']+", re.IGNORECASE),
 ]
-SECRET_ENV_VARS = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+SECRET_ENV_VARS = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "APP_ACCESS_CODE", "APP_ANM_ACCESS_CODE", "APP_ADMIN_ACCESS_CODE")
 
 
 def redact(text: object) -> str:

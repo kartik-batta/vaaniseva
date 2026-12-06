@@ -64,6 +64,8 @@ jobs:
           GEMINI_LIVE_MODEL: ${{ github.event.inputs.model }}
           ALLOW_PUBLIC: ${{ github.event.inputs.public }}
           DEPLOY_ONLY: "true"
+          ANM_SECRET: ${{ vars.ANM_SECRET }}
+          ADMIN_SECRET: ${{ vars.ADMIN_SECRET }}
         run: |
           # The auth step's credentials file must never be uploaded with the source.
           grep -q 'gha-creds' .gcloudignore || { echo "::error::.gcloudignore must exclude gha-creds-*.json"; exit 1; }

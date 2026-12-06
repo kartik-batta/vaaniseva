@@ -1,31 +1,27 @@
-import { useEffect, useState } from 'react'
-import { getCode, setCode } from '../lib/access.js'
+import { useState } from 'react'
 
-export default function AccessGate() {
-  const [needed, setNeeded] = useState(false)
+export default function AccessGate({ onLogin, onCancel }) {
   const [value, setValue] = useState('')
-  const [wrong, setWrong] = useState(false)
-  useEffect(() => {
-    const on = () => { setWrong(Boolean(getCode())); setNeeded(true) }
-    window.addEventListener('vaaniseva-auth-required', on)
-    return () => window.removeEventListener('vaaniseva-auth-required', on)
-  }, [])
-  if (!needed) return null
-  const submit = (e) => {
-    e.preventDefault()
-    setCode(value.trim())
-    window.location.reload()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (e) => {
+    e.preventDefault(); setBusy(true); setError('')
+    try {
+      const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: value.trim() }) })
+      if (!r.ok) { setError((await r.json()).detail || 'Login failed'); return }
+      setValue(''); onLogin(await r.json())
+    } catch { setError('Could not reach the demo') }
+    finally { setBusy(false) }
   }
-  return (
-    <div className="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
-      <form className="card gate-card" onSubmit={submit}>
-        <h2 id="gate-title">Enter access code</h2>
-        <p className="muted">This VaaniSeva demo is protected. Ask the team for the access code.</p>
-        {wrong && <p className="issue">That code did not work.</p>}
-        <label htmlFor="gate-code" className="sr-only">Access code</label>
-        <input id="gate-code" type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
-        <button type="submit" className="rec">Continue</button>
-      </form>
-    </div>
-  )
+  return <div className="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
+    <form className="card gate-card" onSubmit={submit}>
+      <h2 id="gate-title">Enter access code</h2>
+      <p className="muted">Use your ASHA, ANM or administrator demo code. Your workspace is isolated.</p>
+      {error && <p className="issue">{error}</p>}
+      <label htmlFor="gate-code" className="sr-only">Access code</label>
+      <input id="gate-code" type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
+      <button type="submit" className="rec" disabled={busy || !value.trim()}>Continue</button>
+      {onCancel && <button type="button" className="ghost" onClick={onCancel}>Cancel</button>}
+    </form>
+  </div>
 }

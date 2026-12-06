@@ -3,7 +3,7 @@ import { withCode } from '../lib/access.js'
 
 const fmt = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
 
-export default function Dashboard() {
+export default function Dashboard({ role = 'asha' }) {
   const [d, setD] = useState(null)
   const [filter, setFilter] = useState('all')
   const load = () => fetch('/api/dashboard').then((r) => (r.ok ? r.json() : null)).then((x) => { if (x) setD(x) }).catch(() => {})
@@ -60,7 +60,7 @@ export default function Dashboard() {
       <div className="two">
         <section className="card">
           <h2>Alerts</h2>
-          <ul className="list">{d.alerts.length ? d.alerts.map((a) => <li key={a.id} className={a.status === 'acknowledged' ? 'acked' : ''}><span className={`pill risk-${a.severity}`}>{a.severity}</span> {a.name}: {a.reason} <span className="muted">{fmt(a.at)}</span>{' '}{a.status === 'acknowledged' ? <span className="muted">· acknowledged {fmt(a.acked_at)}</span> : <button className="link" onClick={() => ack(a.id)}>Acknowledge</button>}</li>) : <li className="muted">None</li>}</ul>
+          <ul className="list">{d.alerts.length ? d.alerts.map((a) => <li key={a.id} className={a.status === 'acknowledged' ? 'acked' : ''}><span className={`pill risk-${a.severity}`}>{a.severity}</span> {a.name}: {a.reason} <span className="muted">{fmt(a.at)}</span>{' '}{a.status === 'acknowledged' ? <span className="muted">· acknowledged {fmt(a.acked_at)}</span> : role !== 'asha' ? <button className="link" onClick={() => ack(a.id)}>Acknowledge</button> : null}</li>) : <li className="muted">None</li>}</ul>
         </section>
         <section className="card">
           <h2>Outbox (mock adapters)</h2>
@@ -70,7 +70,7 @@ export default function Dashboard() {
       <section className="card">
         <h2>FHIR store</h2>
         <p>{Object.entries(d.fhir_counts).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'Empty'}</p>
-        <button className="ghost" onClick={reset}>Reset demo data</button>
+        {role === 'admin' && <button className="ghost" onClick={reset}>Reset demo data</button>}
       </section>
     </div>
   )

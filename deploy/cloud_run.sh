@@ -21,6 +21,8 @@ CREATE_FHIR_STORE="${CREATE_FHIR_STORE:-false}"
 DEPLOY_ONLY="${DEPLOY_ONLY:-false}"
 ACCESS_SECRET="${ACCESS_SECRET:-vaaniseva-access-code}"
 USE_ACCESS_CODE="${USE_ACCESS_CODE:-true}"
+ANM_SECRET="${ANM_SECRET:-}"
+ADMIN_SECRET="${ADMIN_SECRET:-}"
 HEALTHCARE_LOCATION="${HEALTHCARE_LOCATION:-$REGION}"   # check Cloud Healthcare API region availability
 DATASET="${DATASET:-vaaniseva}"
 FHIR_STORE="${FHIR_STORE:-vaaniseva-fhir}"
@@ -30,7 +32,11 @@ FHIR_STORE="${FHIR_STORE:-vaaniseva-fhir}"
 
 echo "Project $PROJECT · region $REGION · service $SERVICE · model $MODEL"
 secrets="GEMINI_API_KEY=$SECRET:latest"
-[[ "$USE_ACCESS_CODE" == "true" ]] && secrets+=",APP_ACCESS_CODE=$ACCESS_SECRET:latest"
+[[ "$USE_ACCESS_CODE" == "true" ]] || { echo "Secure demo requires APP_ACCESS_CODE"; exit 1; }
+secrets+=",APP_ACCESS_CODE=$ACCESS_SECRET:latest"
+[[ -z "$ANM_SECRET" ]] || secrets+=",APP_ANM_ACCESS_CODE=$ANM_SECRET:latest"
+[[ -z "$ADMIN_SECRET" ]] || secrets+=",APP_ADMIN_ACCESS_CODE=$ADMIN_SECRET:latest"
+[[ "$CREATE_FHIR_STORE" != "true" ]] || { echo "Shared cloud FHIR backend is not yet isolated; defer to VS-31"; exit 1; }
 env_vars="GEMINI_LIVE_MODEL=$MODEL,APP_TIMEZONE=Asia/Kolkata,AGENT_LANGUAGE=hi-IN,FHIR_BACKEND=local"
 
 if [[ "$DEPLOY_ONLY" != "true" ]]; then
@@ -57,7 +63,7 @@ if [[ "$USE_ACCESS_CODE" == "true" ]] && ! gcloud secrets describe "$ACCESS_SECR
   code="$(python3 -c 'import secrets; print(secrets.token_urlsafe(9))')"
   printf '%s' "$code" | gcloud secrets create "$ACCESS_SECRET" --project "$PROJECT" \
     --replication-policy=user-managed --locations="$REGION" --data-file=-
-  echo "Access code for the team (shown once; also in Secret Manager as $ACCESS_SECRET): $code"
+  echo "Access code created in Secret Manager as $ACCESS_SECRET; retrieve it privately."
 fi
 [[ "$USE_ACCESS_CODE" == "true" ]] && gcloud secrets add-iam-policy-binding "$ACCESS_SECRET" --project "$PROJECT" \
   --member="serviceAccount:$RUNTIME_SA" --role=roles/secretmanager.secretAccessor >/dev/null

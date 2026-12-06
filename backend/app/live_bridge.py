@@ -117,6 +117,7 @@ class LiveBridge:
         self.turn = 0
         self.turn_started_audio = False
         self.resume_handle: str | None = None
+        self.expose_resume = True
         self.send_lock = asyncio.Lock()
         self.typed_turn = False
 
@@ -153,14 +154,27 @@ class LiveBridge:
                 if t.exception() and not isinstance(t.exception(), (WebSocketDisconnect, asyncio.CancelledError)):
                     log.error("bridge task failed: %s", redact(repr(t.exception())))
         finally:
+            for task in (up, down):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(up, down, return_exceptions=True)
             self.router.invalidate_input()
             with contextlib.suppress(Exception):
                 await session_cm.__aexit__(None, None, None)
 
     # ------------------------------------------------------------------ uplink
     async def _uplink(self, session: Any) -> None:
+        window = time.monotonic()
+        count = 0
         while True:
             msg = await self.ws.receive()
+            now = time.monotonic()
+            if now - window >= 1:
+                count, window = 0, now
+            count += 1
+            if count > 150 or len(msg.get("bytes") or b"") > 65536 or len(msg.get("text") or "") > 8192:
+                await self.ws.close(code=4429)
+                return
             if msg.get("type") == "websocket.disconnect":
                 return
             if msg.get("bytes"):
@@ -175,8 +189,9 @@ class LiveBridge:
                 elif kind == "audio_end":
                     await session.send_realtime_input(audio_stream_end=True)
                 elif kind == "metric":
-                    self.store.record_metric({"visit_id": self.router.visit_id, "model": self.s.model,
-                                              **{k: data.get(k) for k in ("turn", "ttfa_ms", "bargein_ms")}})
+                    fields = {k: data.get(k) for k in ("turn", "ttfa_ms", "bargein_ms")}
+                    if all(v is None or (type(v) in (int, float) and 0 <= v <= 120000) for v in fields.values()):
+                        self.store.record_metric({"visit_id": self.router.visit_id, "model": self.s.model, **fields})
 
     # ---------------------------------------------------------------- downlink
     async def _downlink(self, session: Any) -> None:
@@ -242,7 +257,8 @@ class LiveBridge:
 
         if m.session_resumption_update and m.session_resumption_update.new_handle:
             self.resume_handle = m.session_resumption_update.new_handle
-            await self.send_json({"type": "resume_handle", "handle": self.resume_handle})
+            if self.expose_resume:
+                await self.send_json({"type": "resume_handle", "handle": self.resume_handle})
 
         if m.go_away:
             await self.send_json({"type": "go_away", "time_left": str(m.go_away.time_left)})
