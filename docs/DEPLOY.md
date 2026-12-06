@@ -52,3 +52,6 @@ gcloud run services delete vaaniseva --region asia-south1
 Recordings on the deployed app are temporary (the instance's memory), so download them before redeploying. Keep the repository private: these are your team's real voices.
 
 VS-31 replaces CREATE_FHIR_STORE with a separate approved provisioning script and explicit runtime settings for an existing store. Keep local by default. For the candidate configuration and dedicated service-account permissions see CLOUD_FHIR.md; no cloud provisioning is performed by normal CI.
+
+
+**VS-32 recording policy supersedes earlier instructions:** do not commit human recordings or export ZIPs to Git, even a private repository. Use approved private staging, assigned pseudonymous speaker slots, current consent and 30-day maximum retention. See docs/BENCHMARK.md. Hosted strict evaluation is blocked before model calls until a private recording runner is approved. Quick/full retain the five-task smoke dataset.

@@ -220,7 +220,7 @@ jobs:
         env:
           STEP_RESULTS: >-
             {"typed":"${{ steps.typed.outcome }}","clean":"${{ steps.clean.outcome }}","noisy":"${{ steps.noisy.outcome }}","scenarios":"${{ steps.scenarios.outcome }}","browser":"${{ steps.browser.outcome }}","human":"${{ steps.human.outcome }}"}
-        run: python eval/release_gate.py --steps-json "$STEP_RESULTS"
+        run: python eval/release_gate.py --tasks eval/tasks/benchmark_tasks.json --steps-json "$STEP_RESULTS"
 
       - name: Stop server
         if: always()

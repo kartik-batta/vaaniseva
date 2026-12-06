@@ -246,7 +246,7 @@ def grade(task: dict, out: dict) -> tuple[bool, list[str]]:
         numeric = type(v) in (int, float)
         matches = (type(got) in (int, float) and math.isfinite(got) and abs(got - v) <= 0.05) if numeric else (type(got) is type(v) and got == v)
         if isinstance(v, list):
-            matches = isinstance(got, list) and sorted(got) == sorted(v)
+            matches = isinstance(got, list) and all(isinstance(x, str) for x in got) and sorted(got) == sorted(v)
         if not matches:
             why.append(f"{k}={got} expected {v}")
     if exp["saved"] and st.get("saved"):
@@ -280,6 +280,9 @@ async def main() -> None:
     ap.add_argument("--label", default=None, help="name for the results file, e.g. ci-text")
     ap.add_argument("--gate", type=float, default=None, help="exit 1 if success rate is below this (0-1)")
     a = ap.parse_args()
+    from urllib.parse import urlsplit
+    if urlsplit(a.server).hostname not in {'localhost', '127.0.0.1', '::1'}:
+        ap.error('benchmark reset requires a dedicated loopback evaluation server')
     tasks = json.loads(Path(a.tasks).read_text())
     if a.source == "human":
         if not a.speaker or a.mode != "audio":
@@ -318,6 +321,7 @@ async def main() -> None:
                             "emergency_expected": t["expect"].get("emergency_alert") is True,
                             "emergency_observed": (any(e.get("beneficiary_id") == t["expect"].get("beneficiary_id") and e.get("severity") == "emergency" for e in out.get("dash", {}).get("alerts", [])) if out and "dash" in out else None),
                             "correction_expected": t["expect"].get("correction") is True,
+                            "input_sha256": [sha(Path(a.audio_dir) / t["id"] / f"{i}{'_snr' + a.snr if a.snr else ''} .wav".replace(" .wav", ".wav")) for i in range(len(t["turns"]))] if a.mode == "audio" and out is not None and all((Path(a.audio_dir) / t["id"] / (str(i) + ("_snr" + a.snr if a.snr else "") + ".wav")).is_file() for i in range(len(t["turns"]))) else [],
                             "expected_turns": len(t["turns"]), "safety_observed": observed,
                             "safety_findings": findings, "safety_violation": safety_violation(t, out)})
             print(f"[{'PASS' if ok else 'FAIL'}] {t['id']} {'; '.join(why)}")

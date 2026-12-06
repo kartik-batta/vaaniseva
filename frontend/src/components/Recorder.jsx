@@ -3,7 +3,7 @@ import { TurnRecorder } from '../lib/wav.js'
 
 export default function Recorder() {
   const [tasks, setTasks] = useState([])
-  const [speaker, setSpeaker] = useState(() => localStorage.getItem('vs-speaker') || 'spk-01')
+  const [speaker, setSpeaker] = useState(() => 'dev-01')
   const [active, setActive] = useState(null) // "taskId:turn"
   const [takes, setTakes] = useState({}) // key -> {url, blob, seconds}
   const [msg, setMsg] = useState('')
@@ -16,7 +16,8 @@ export default function Recorder() {
     if (speaker.length >= 1) load()
   }, [speaker])
   useEffect(() => {
-    try { localStorage.setItem('vs-speaker', speaker) } catch { /* storage may be unavailable */ }
+    setConsent(false); setTakes({})
+    return () => { rec.current?.stop().catch(() => {}) }
   }, [speaker])
 
   const start = async (key) => {
@@ -36,6 +37,7 @@ export default function Recorder() {
   }
   const upload = async (taskId, turn) => {
     const key = `${taskId}:${turn}`
+    if (!consent || !takes[key]) return
     const r = await fetch(`/api/eval/audio/${taskId}/${turn}?speaker=${encodeURIComponent(speaker)}&consent=${consent}`, {
       method: 'POST', body: takes[key].blob, headers: { 'Content-Type': 'audio/wav' },
     })
@@ -53,6 +55,12 @@ export default function Recorder() {
     a.click()
     URL.revokeObjectURL(url)
   }
+  const erase = async () => {
+    if (!window.confirm('Delete this speaker slot from the current workspace? Exported copies must be deleted separately.')) return
+    const r = await fetch('/api/eval/recordings?speaker=' + encodeURIComponent(speaker), { method: 'DELETE' })
+    if (r.ok) { setTakes({}); setConsent(false); setMsg('Deleted workspace recordings. Remove exported copies separately.'); load() }
+    else setMsg('Deletion failed')
+  }
   const done = tasks.reduce((n, t) => n + t.recorded.filter(Boolean).length, 0)
   const total = tasks.reduce((n, t) => n + t.turns.length, 0)
 
@@ -60,16 +68,17 @@ export default function Recorder() {
     <div className="dash">
       <section className="card">
         <h2>Benchmark recorder</h2>
-        <p className="muted">Read each line naturally, the way an ASHA would say it, in a quiet room (noise is mixed in later at fixed levels). When you are done, download your recordings and upload the folder to <code>eval/audio_human/</code> in the private repo; the live CI then benchmarks them.</p>
+        <p className="muted">Read only the synthetic scripts naturally in a quiet room. Use the assigned pseudonymous slot; one adult per slot and no overlap between development and held-out groups. Download to approved private storage, never Git. The evaluation owner must remove expired or withdrawn exports.</p>
         <label className="toggle">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-          I agree that my voice recordings are kept in the team's private repository and used only to test VaaniSeva.
+          I am an adult and voluntarily consent to recording my voice for VaaniSeva evaluation, including processing by the configured AI service, for up to 30 days. I can withdraw and request deletion; exported copies must also be removed by the evaluation owner.
         </label>
         <div className="rec-bar">
           <label htmlFor="speaker">Speaker ID</label>
-          <input id="speaker" value={speaker} onChange={(e) => setSpeaker(e.target.value.replace(/[^a-z0-9-]/gi, '').toLowerCase())} />
+          <select id="speaker" value={speaker} disabled={active !== null} onChange={(e) => setSpeaker(e.target.value)}>{['dev-01','dev-02','dev-03','held-01','held-02','held-03'].map(s => <option key={s}>{s}</option>)}</select>
           <span className="muted">{done} of {total} turns recorded</span>
-          <button className="ghost" onClick={download} disabled={done === 0}>Download my recordings (.zip)</button>
+          <button className="ghost" onClick={download} disabled={done === 0 || active !== null}>Download my recordings (.zip)</button>
+          <button className="ghost" onClick={erase} disabled={active !== null}>Withdraw / delete workspace recordings</button>
         </div>
         {msg && <p className="note">{msg}</p>}
       </section>
@@ -92,7 +101,7 @@ export default function Recorder() {
                       <>
                         <audio controls src={take.url} aria-label={`Playback of turn ${i + 1}`} />
                         <span className="muted">{take.seconds.toFixed(1)} s</span>
-                        <button className="ghost" onClick={() => upload(t.id, i)}>Save</button>
+                        <button className="ghost" disabled={!consent} onClick={() => upload(t.id, i)}>Save</button>
                       </>
                     )}
                   </div>

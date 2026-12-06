@@ -55,3 +55,6 @@ Say it plainly: CI audio is synthetic speech, so these numbers are functional ch
 ## Backup video
 
 Record the dry run with screen and audio, in 1080p, about 4 minutes, and keep it on the laptop and in the team drive.
+
+
+**VS-32 recording policy supersedes earlier instructions:** do not commit human recordings or export ZIPs to Git, even a private repository. Use approved private staging, assigned pseudonymous speaker slots, current consent and 30-day maximum retention. See docs/BENCHMARK.md. Hosted strict evaluation is blocked before model calls until a private recording runner is approved. Quick/full retain the five-task smoke dataset.
