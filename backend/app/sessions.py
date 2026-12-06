@@ -172,6 +172,10 @@ def roles_for(path, method):
     if method == "GET" and (path in {"/api/dashboard", "/api/events", "/api/incentives"}
                             or path.startswith("/api/fhir/")):
         return {"asha", "anm", "admin"}
+    if path.startswith("/api/visits/") and path.endswith("/publish"):
+        return {"admin"}
+    if path.startswith("/api/visits/") and path.endswith("/publication") and method == "GET":
+        return {"asha", "anm", "admin"}
     if path == "/api/beneficiaries" or path.startswith(("/api/visits/", "/api/offline/")):
         return {"asha", "admin"}
     return set()

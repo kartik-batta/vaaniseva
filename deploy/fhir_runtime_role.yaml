@@ -1,0 +1,9 @@
+title: VaaniSeva synthetic FHIR publisher
+description: Read, validate and publish synthetic visit transaction bundles only
+stage: GA
+includedPermissions:
+  - healthcare.fhirStores.get
+  - healthcare.fhirStores.executeBundle
+  - healthcare.fhirResources.get
+  - healthcare.fhirResources.create
+  - healthcare.fhirResources.update

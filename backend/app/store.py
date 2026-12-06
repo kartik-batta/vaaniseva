@@ -1,7 +1,7 @@
 """In-memory store with JSON persistence, mock government adapters and an event bus.
 
-Everything here is synthetic. Swap `LocalFhirStore` for `GcpFhirStore` to write
-to a Google Cloud Healthcare API FHIR store.
+Everything here is synthetic. Local FHIR is authoritative for workflow commits;
+cloud_fhir publishes a separate verified transaction after the durable commit.
 """
 from __future__ import annotations
 
@@ -65,44 +65,18 @@ class LocalFhirStore:
     def search(self, rtype: str, patient_id: str | None = None) -> list[dict[str, Any]]:
         out = list(self.resources.get(rtype, {}).values())
         if patient_id:
-            out = [r for r in out if json.dumps(r).find(f"Patient/{patient_id}") >= 0]
+            def references_patient(node):
+                if isinstance(node, dict):
+                    return node.get('reference') == f'Patient/{patient_id}' or any(references_patient(v) for v in node.values())
+                if isinstance(node, list):
+                    return any(references_patient(v) for v in node)
+                return False
+            out = [r for r in out if references_patient(r)]
         return out
 
     def counts(self) -> dict[str, int]:
         return {k: len(v) for k, v in self.resources.items()}
 
-
-class GcpFhirStore(LocalFhirStore):
-    """Writes to Cloud Healthcare API as well as keeping a local copy for the dashboard.
-
-    Set FHIR_BACKEND=gcp and FHIR_STORE_PATH=projects/P/locations/L/datasets/D/fhirStores/S.
-    Uses Application Default Credentials.
-    """
-
-    def __init__(self, store_path: str) -> None:
-        super().__init__()
-        self.base = f"https://healthcare.googleapis.com/v1/{store_path}/fhir"
-
-    async def _post(self, url: str, body: dict[str, Any]) -> dict[str, Any]:
-        import google.auth
-        import google.auth.transport.requests
-        import httpx
-
-        creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
-        creds.refresh(google.auth.transport.requests.Request())
-        async with httpx.AsyncClient(timeout=20) as client:
-            resp = await client.post(url, json=body, headers={"Authorization": f"Bearer {creds.token}",
-                                                              "Content-Type": "application/fhir+json"})
-            resp.raise_for_status()
-            return resp.json()
-
-    async def transaction(self, bundle: dict[str, Any]) -> list[str]:
-        await self._post(self.base, bundle)
-        return await super().transaction(bundle)
-
-    async def create(self, resource: dict[str, Any]) -> str:
-        await self._post(f"{self.base}/{resource['resourceType']}", resource)
-        return await super().create(resource)
 
 
 class Store:
@@ -119,12 +93,14 @@ class Store:
 
     def snapshot(self):
         return {k: getattr(self, k) for k in ("beneficiaries", "visits", "outbox", "alerts", "incentives", "audit")} | {
-            "fhir_resources": self.fhir.resources, "turn_metrics": list(self.turn_metrics)}
+            "fhir_resources": self.fhir.resources, "turn_metrics": list(self.turn_metrics),
+            "fhir_publications": self.fhir_publications}
 
     def restore(self, data):
         for key in ("beneficiaries", "visits", "outbox", "alerts", "incentives", "audit"):
             setattr(self, key, data[key])
         self.fhir.resources = data["fhir_resources"]
+        self.fhir_publications = data.get("fhir_publications", {})
         self.turn_metrics = deque(data["turn_metrics"], maxlen=2000)
 
     def bind(self, repository, workspace_id, snapshot, restore):
@@ -182,6 +158,7 @@ class Store:
         self.alerts: list[dict[str, Any]] = []      # ANM supervisor alerts
         self.incentives: list[dict[str, Any]] = []
         self.audit: list[dict[str, Any]] = []
+        self.fhir_publications: dict[str, dict[str, Any]] = {}
         self.turn_metrics: deque[dict[str, Any]] = deque(maxlen=2000)
         if isinstance(self.fhir, LocalFhirStore):
             self.fhir.resources = {}
