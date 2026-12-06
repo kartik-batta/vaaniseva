@@ -1,0 +1,20 @@
+{
+  "hi": {
+    "family": "AI4Bharat IndicConformer",
+    "source": "REPLACE_WITH_APPROVED_EXPORT_URL",
+    "revision": "REPLACE_WITH_EXACT_REVISION",
+    "model": "/private/models/hi/model.onnx",
+    "model_sha256": "REPLACE_WITH_SHA256",
+    "tokens": "/private/models/hi/tokens.txt",
+    "tokens_sha256": "REPLACE_WITH_SHA256"
+  },
+  "ta": {
+    "family": "AI4Bharat IndicConformer",
+    "source": "REPLACE_WITH_APPROVED_EXPORT_URL",
+    "revision": "REPLACE_WITH_EXACT_REVISION",
+    "model": "/private/models/ta/model.onnx",
+    "model_sha256": "REPLACE_WITH_SHA256",
+    "tokens": "/private/models/ta/tokens.txt",
+    "tokens_sha256": "REPLACE_WITH_SHA256"
+  }
+}

@@ -65,3 +65,5 @@ Strict is a necessary evaluation gate, not complete release approval: clinician 
 
 
 **VS-32 recording policy supersedes earlier instructions:** do not commit human recordings or export ZIPs to Git, even a private repository. Use approved private staging, assigned pseudonymous speaker slots, current consent and 30-day maximum retention. See docs/BENCHMARK.md. Hosted strict evaluation is blocked before model calls until a private recording runner is approved. Quick/full retain the five-task smoke dataset.
+
+VS-33 baseline tests are deterministic and do not download model assets or call Gemini. See docs/BASELINES.md for the explicitly approved private-runner workflow. Hosted live CI remains unchanged.
