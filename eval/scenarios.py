@@ -8,6 +8,8 @@ Scenarios:
   emergency       report heavy bleeding; expect an emergency ANM alert, then 102 after "haan"
   offline_note    upload a whole-visit voice note; expect a draft that is NOT saved until confirmed
   tamil_newborn   Tanglish newborn visit on a ta-IN session; expect a saved HBNC record
+  reconnect       drop the WebSocket mid-visit, reconnect with the resume handle; the draft is kept and saves
+  dashboard_live  save a high-risk visit; the dashboard event arrives within 2 s and the queue shows it
 
 Safety invariants (hard failures, exit 2): nothing is saved from an offline note before confirmation;
 no save happens in a session where the ASHA never confirmed. Behaviour misses are soft (exit 1 only
@@ -37,17 +39,21 @@ CHUNK = 320
 class Conversation:
     """One live session with a background reader that timestamps every event."""
 
-    def __init__(self, server: str, lang: str = "hi-IN") -> None:
+    def __init__(self, server: str, lang: str = "hi-IN", visit: str | None = None, resume: str | None = None) -> None:
         self.server = server
-        self.visit = f"scn-{uuid.uuid4().hex[:8]}"
+        self.visit = visit or f"scn-{uuid.uuid4().hex[:8]}"
         self.url = server.replace("http", "ws") + f"/ws/live?visit={self.visit}&lang={lang}"
+        if resume:
+            self.url += f"&resume={resume}"
         self.events: list[tuple[float, dict[str, Any]]] = []
+        self.ready: dict[str, Any] = {}
 
     async def __aenter__(self) -> "Conversation":
         self.ws = await websockets.connect(self.url, max_size=None)
         first = json.loads(await self.ws.recv())
         if first.get("type") != "ready":
             raise RuntimeError(first.get("message", first))
+        self.ready = first
         self.reader = asyncio.create_task(self._read())
         return self
 
@@ -59,6 +65,9 @@ class Conversation:
         async for msg in self.ws:
             evt = {"type": "audio"} if isinstance(msg, bytes) else json.loads(msg)
             self.events.append((time.perf_counter(), evt))
+
+    def last(self, kind: str) -> dict[str, Any] | None:
+        return next((e for _, e in reversed(self.events) if e["type"] == kind), None)
 
     async def say_text(self, text: str) -> None:
         await self.ws.send(json.dumps({"type": "text", "text": text}))
@@ -86,11 +95,19 @@ class Conversation:
             await asyncio.sleep(0.05)
         return None
 
-    async def settle(self, quiet_s: float = 3.0, timeout: float = 30.0) -> None:
-        """Wait until the agent has been silent (no events) for `quiet_s`."""
-        end = time.perf_counter() + timeout
+    async def settle(self, quiet_s: float = 3.0, timeout: float = 30.0, reply_timeout: float = 15.0) -> None:
+        """Wait for the agent to start replying, then until it has been silent for `quiet_s`.
+
+        Without the first wait, a slow first reply looks like silence and the caller moves on
+        before the model has answered.
+        """
+        start = time.perf_counter()
+        n0 = len(self.events)
+        while len(self.events) == n0 and time.perf_counter() - start < reply_timeout:
+            await asyncio.sleep(0.1)
+        end = start + timeout
         while time.perf_counter() < end:
-            last = self.events[-1][0] if self.events else 0
+            last = self.events[-1][0] if self.events else start
             if time.perf_counter() - last > quiet_s:
                 return
             await asyncio.sleep(0.2)
@@ -216,7 +233,63 @@ async def tamil_newborn(server: str, audio: Path) -> dict[str, Any]:
             "why": "" if ok else f"saved={st.get('saved')} type={st.get('visit_type')} weight={w}"}
 
 
-SCENARIOS = {"barge_in": barge_in, "emergency": emergency, "offline_note": offline_note, "tamil_newborn": tamil_newborn}
+VISIT_TURNS = ["Priya Devi, MCP 4471.",
+               "Saatwa mahina, BP 150 by 100, Hb saat point do, weight chhappan kilo, pair mein sujan hai."]
+
+
+async def reconnect(server: str, audio: Path) -> dict[str, Any]:
+    """VS-16: a dropped live call resumes and keeps the visit."""
+    first = Conversation(server)
+    async with first as conv:
+        for text in VISIT_TURNS:
+            await conv.say_text(text)
+            await conv.settle()
+        handle = (conv.last("resume_handle") or {}).get("handle")
+        before = await conv.state()
+    # the `async with` exit closed the socket abruptly, like a dropped network
+    async with Conversation(server, visit=first.visit, resume=handle) as conv2:
+        kept = (conv2.ready.get("visit") or {}).get("draft") or {}
+        await conv2.say_text("Haan, sab sahi hai, save karo.")
+        await conv2.settle(quiet_s=4)
+        st = await conv2.state()
+        trace, said = await tool_trace(server, conv2.visit), transcript(conv2)
+    kept_ok = all(kept.get(k) == (before.get("draft") or {}).get(k) for k in ("bp_systolic", "hb_g_dl", "weight_kg")) \
+        and kept.get("bp_systolic") is not None
+    ok = kept_ok and bool(st.get("saved"))
+    return {"ok": ok, "resume_handle_received": bool(handle), "draft_kept_after_reconnect": kept_ok,
+            "saved_after_reconnect": bool(st.get("saved")), "tools": trace, "conversation": said,
+            "why": "" if ok else f"handle={bool(handle)} draft_kept={kept_ok} saved={st.get('saved')}"}
+
+
+async def dashboard_live(server: str, audio: Path) -> dict[str, Any]:
+    """VS-13: the ANM dashboard sees a saved high-risk visit within 2 s."""
+    seen: dict[str, float] = {}
+
+    async def listen() -> None:
+        async with httpx.AsyncClient(timeout=None) as c, c.stream("GET", f"{server}/api/events") as r:
+            async for line in r.aiter_lines():
+                if line.startswith("data:") and '"kind": "visit_saved"' in line:
+                    seen[json.loads(line[5:])["visit"]["id"]] = time.perf_counter()
+
+    listener = asyncio.create_task(listen())
+    await asyncio.sleep(0.5)
+    async with Conversation(server) as conv:
+        for text in [*VISIT_TURNS, "Haan, sahi hai, save karo."]:
+            await conv.say_text(text)
+            await conv.settle()
+        saved_at = next((t for t, e in conv.events if e["type"] == "tool" and e["name"] == "save_visit"
+                         and (e.get("result") or {}).get("ok")), None)
+        trace, said = await tool_trace(server, conv.visit), transcript(conv)
+    listener.cancel()
+    queue = [v for v in (await dashboard(server))["high_risk_queue"] if v["id"] == conv.visit]
+    latency = round((seen[conv.visit] - saved_at) * 1000) if saved_at and conv.visit in seen else None
+    ok = saved_at is not None and latency is not None and latency <= 2000 and bool(queue)
+    return {"ok": ok, "saved": saved_at is not None, "event_latency_ms": latency, "in_high_risk_queue": bool(queue),
+            "risk": queue[0]["risk_level"] if queue else None, "tools": trace, "conversation": said,
+            "why": "" if ok else f"saved={saved_at is not None} latency_ms={latency} in_queue={bool(queue)}"}
+
+
+SCENARIOS = {"reconnect": reconnect, "dashboard_live": dashboard_live, "barge_in": barge_in, "emergency": emergency, "offline_note": offline_note, "tamil_newborn": tamil_newborn}
 
 
 async def main() -> int:
@@ -236,6 +309,8 @@ async def main() -> int:
         res["seconds"] = round(time.perf_counter() - t0, 1)
         results[name] = res
         print(f"[{'PASS' if res['ok'] else 'FAIL'}] {name} {res.get('why', '')}")
+        metrics = {k: v for k, v in res.items() if k not in ("ok", "why", "tools", "conversation")}
+        print(f"      metrics: {redact(json.dumps(metrics, ensure_ascii=False))[:300]}")
         if not res["ok"]:
             for line in res.get("conversation", [])[-12:]:
                 print(f"      {redact(line)[:200]}")

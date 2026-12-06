@@ -177,6 +177,11 @@ class ToolRouter:
 
     def state(self) -> dict[str, Any]:
         a = rules.assess(self.draft, self.visit_type, (self.beneficiary or {}).get("visits"))
+        assessed = a.to_dict()
+        if self.saved_visit:
+            # After saving, report what was saved. Re-assessing would compare the visit with itself
+            # (it is now the newest history entry) and drop trend flags such as "BP rising".
+            assessed.update(risk_level=self.saved_visit["risk_level"], risk_flags=self.saved_visit["risk_flags"])
         return {
             "visit_id": self.visit_id,
             "visit_type": self.visit_type,
@@ -185,7 +190,8 @@ class ToolRouter:
             "draft": self.draft,
             "saved": self.saved_visit is not None,
             "confirmed_via": (self.saved_visit or {}).get("confirmed_via"),
-            **a.to_dict(),
+            "bundle_id": (self.saved_visit or {}).get("bundle_id"),
+            **assessed,
         }
 
     # ------------------------------------------------------------------ tools

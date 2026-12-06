@@ -85,3 +85,24 @@ def test_report_renders_all_sections(tmp_path):
     md = report.render(tmp_path)
     assert "| `m` | yes | full | 300 ms | 700 ms" in md and "4/5" in md and "barge_in | pass" in md
     assert "hb_g_dl=None" in md
+
+
+async def test_check_fhir_against_a_real_saved_visit(tmp_path):
+    from app.store import Store
+    from app.tools import ToolRouter
+
+    router = ToolRouter(Store(tmp_path), visit_id="fhir-check")
+    await router.call("get_beneficiary_history", {"query": "4471"})
+    await router.call("update_visit", {"gestational_weeks": 30, "bp_systolic": 150, "bp_diastolic": 100,
+                                       "hb_g_dl": 7.2, "weight_kg": 56, "oedema": True})
+    router.on_user_text("haan")
+    assert (await router.call("save_visit", {"confirmed": True}))["ok"]
+    state = router.state()
+    bundle = router.store.fhir.resources["Bundle"][state["bundle_id"]]
+    assert run_eval.check_fhir(bundle, state) == []
+    broken = {**bundle, "entry": [e for e in bundle["entry"] if e["resource"]["resourceType"] != "Condition"]}
+    assert any("Conditions" in w for w in run_eval.check_fhir(broken, state))
+    no_hb = {**bundle, "entry": [e for e in bundle["entry"]
+                                 if "718-7" not in str(e["resource"].get("code", {}))]}
+    assert any("hb_g_dl" in w for w in run_eval.check_fhir(no_hb, state))
+    assert run_eval.check_fhir(None, state) == ["no FHIR bundle stored for the saved visit"]

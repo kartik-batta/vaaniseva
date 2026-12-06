@@ -24,7 +24,8 @@ def test_mix_hits_target_snr():
     assert abs(snr - 10) < 0.5
 
 
-def test_grader_checks_slots_and_save():
+def test_grader_checks_slots_and_save(monkeypatch):
+    monkeypatch.setattr(run_eval, "check_fhir", lambda bundle, state: [])  # FHIR checks are tested separately
     task = {"expect": {"saved": True, "risk_level": ["high"], "slots": {"bp_systolic": 150, "oedema": True},
                        "referral": True}}
     out = {"state": {"visit_id": "v", "saved": True, "risk_level": "high",
