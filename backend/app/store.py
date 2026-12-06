@@ -160,6 +160,11 @@ class Store:
             if after != before or self.version == -1:
                 record = self.repository.compare_and_swap(self.workspace_id, self.version, after)
                 self.version = record.version
+            else:
+                record = self.repository.load(self.workspace_id)
+                if not record or record.version != self.version:
+                    from .persistence import Conflict
+                    raise Conflict("Workspace changed; reopen before retrying")
         except BaseException:
             self.restore_workspace(decode(before))
             self._pending_events = None

@@ -249,6 +249,7 @@ class LiveBridge:
 
         if m.usage_metadata:
             delta = self.cost.add_usage(m.usage_metadata)
+            # Cost is supplemental; persist it at the next workflow checkpoint, not every audio frame.
             self.router.cost_rs = self.cost.rupees
             if self.router.saved_visit:
                 self.router.saved_visit["cost_rs"] = round(self.cost.rupees, 2)

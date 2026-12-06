@@ -66,6 +66,9 @@ jobs:
           DEPLOY_ONLY: "true"
           ANM_SECRET: ${{ vars.ANM_SECRET }}
           ADMIN_SECRET: ${{ vars.ADMIN_SECRET }}
+          STATE_BACKEND: ${{ vars.STATE_BACKEND || 'memory' }}
+          FIRESTORE_DATABASE: ${{ vars.FIRESTORE_DATABASE || '(default)' }}
+          FIRESTORE_COLLECTION: ${{ vars.FIRESTORE_COLLECTION || 'vaaniseva_workspaces_v1' }}
         run: |
           # The auth step's credentials file must never be uploaded with the source.
           grep -q 'gha-creds' .gcloudignore || { echo "::error::.gcloudignore must exclude gha-creds-*.json"; exit 1; }
