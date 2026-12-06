@@ -19,7 +19,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
 from dataclasses import replace
 
@@ -300,7 +300,7 @@ async def publication(visit_id: str, request: Request):
 
 class TestSMSConsent(BaseModel):
     revision: str
-    consent: bool
+    consent: StrictBool
 
 
 class FollowupOutcome(BaseModel):

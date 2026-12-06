@@ -173,3 +173,7 @@ def test_api_roles_and_workspace_scope(monkeypatch,tmp_path):
     assert c.post("/api/actions/sms/unknown/propose").status_code==503
     assert c.post("/api/actions/unknown/process").status_code==503
     assert c.get("/api/dashboard").json()["test_sms_enabled"]
+
+def test_seed_phone_rejected():
+    with pytest.raises(actions.ActionError, match="seed phone"):
+        actions.TwilioGateway("AC"+"a"*32,"fixture-token","+15555550101","+919000004471")

@@ -54,6 +54,9 @@ class TwilioGateway:
         require(bool(ACCOUNT.fullmatch(account or "")) and bool(token)
                 and bool(PHONE.fullmatch(sender or "")) and bool(PHONE.fullmatch(recipient or ""))
                 and sender != recipient, "Configure dedicated test SMS account, sender and recipient")
+        from .store import SEED_BENEFICIARIES
+        require(recipient not in {re.sub(r'[^+0-9]', '', b['phone']) for b in SEED_BENEFICIARIES},
+                'Synthetic seed phone numbers are forbidden as test recipients')
         self.account, self.token, self.sender, self.recipient = account, token, sender, recipient
         self.destination = hashlib.sha256(f"{account}:{sender}:{recipient}".encode()).hexdigest()
         self.url = f"https://api.twilio.com/2010-04-01/Accounts/{account}/Messages"
