@@ -115,7 +115,8 @@ async def native(router, store, task, paths, settings, arm, evidence, connect_fa
         for path in paths:
             ws.output_bytes = 0
             boundary = {}
-            reader = asyncio.create_task(wait_turn(ws, timeout=BUDGET["turn_timeout_s"], boundary=boundary))
+            # Reader starts before playback: allow clip duration in addition to end-of-input budget.
+            reader = asyncio.create_task(wait_turn(ws, timeout=BUDGET["turn_timeout_s"] + sf.info(path).duration, boundary=boundary))
             try:
                 await stream_wav(ws, path, boundary)
                 response = await reader
@@ -134,7 +135,7 @@ async def native(router, store, task, paths, settings, arm, evidence, connect_fa
         await ws.uplink.put({"type": "websocket.disconnect"})
         try:
             await asyncio.wait_for(runner, timeout=5)
-        except (asyncio.TimeoutError, Exception):
+        except Exception:
             runner.cancel()
         finally:
             await asyncio.gather(runner, return_exceptions=True)
@@ -143,6 +144,7 @@ async def native(router, store, task, paths, settings, arm, evidence, connect_fa
         evidence["estimated_model_cost_usd"] = bridge.cost.usd if ws.usage else None
         evidence["usage_events"] = len(ws.usage)
         evidence["model"] = s.model
+        evidence["fallback_connect"] = len(cfg_changes) > 1
 
 
 class IndicCTC:
@@ -248,6 +250,9 @@ async def cascade(router, task, paths, settings, asr, text_model, rates, evidenc
             async def turn():
                 # Whole utterance is available at end-of-clip; include ASR, LLM and actual TTS.
                 start = time.perf_counter()
+                # Same nominal end-of-utterance wait as the native replay. This is still
+                # oracle segmentation, not streaming ASR/VAD or real microphone latency.
+                await asyncio.sleep(.8)
                 transcript = await asyncio.to_thread(asr.transcribe, path, lang)
                 if not transcript:
                     raise RuntimeError("empty ASR transcript")

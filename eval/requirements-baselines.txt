@@ -1,0 +1,3 @@
+# Optional private runner only. Pin the exact installed versions in the experiment manifest.
+-r ../backend/requirements-dev.txt
+sherpa-onnx>=1.12,<2

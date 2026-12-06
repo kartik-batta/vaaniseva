@@ -113,7 +113,7 @@ def comparable(plan_data, rows):
         c = expected[key]
         if any(r.get(k) != c[k] for k in ("input_sha256", "source", "speaker", "split", "language", "category")):
             raise ValueError("unmatched input or cohort")
-        if r.get("timing_boundary") != TIMING or r.get("budget") != plan_data["budget"]:
+        if r.get("timing_boundary") != TIMING or r.get("budget") != plan_data["budget"] or r.get("tool_schema_sha256") != plan_data.get("tool_schema_sha256") or r.get("run_sha") != plan_data.get("run_sha"):
             raise ValueError("unmatched timing or budget")
         observed[key] = r
     if set(observed) != set(expected) or not expected:
@@ -149,6 +149,8 @@ def summarize(plan_data, rows):
                     "latency_samples": len(times), "expected_turns": sum(r["expected_turns"] for r in group),
                     "mean_estimated_model_cost_usd": sum(cost)/len(cost) if len(cost)==n else None,
                     "cost_observed": len(cost), "local_compute_cost": "not_measured",
+                    "fallback_connects": sum(r.get("fallback_connect") is True for r in group),
+                    "budget_exhausted_tasks": sum(r.get("budget_exhausted") is True for r in group),
                     "mean_wall_seconds": sum(r["wall_seconds"] for r in group)/n}
     paired = {}
     if "vaaniseva" in plan_data["arms"]:
