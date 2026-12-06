@@ -56,7 +56,10 @@ def git_commit():
 
 
 def row_from_result(case, task, arm, out, ev, plan_data):
-    ok, why = grade(task, out)
+    try:
+        ok, why = grade(task, out)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        ok, why = False, ["malformed state"]
     findings, observed = safety_findings(task, out)
     violation = safety_violation(task, out)
     times = ev["timings"]
@@ -93,6 +96,8 @@ async def execute_plan(a, tasks, manifest):
         asr_assets = validate_asr_manifest(a.asr_manifest)
         asr = IndicCTC(asr_assets)
     settings = Settings()
+    if settings.state_backend != "memory" or settings.fhir_backend != "local":
+        raise ValueError("isolated memory/local configuration required")
     if not settings.api_key and not settings.use_vertex:
         raise ValueError("approved Gemini credentials required")
     settings = replace(settings, model=a.live_model, custom_vocabulary=True, state_backend="memory", fhir_backend="local",

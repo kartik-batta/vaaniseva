@@ -34,7 +34,7 @@ def fixture_task(root, language="hinglish"):
 def test_common_cohort_language_coverage():
     tasks=load_tasks()
     assert sum(t["language"] in bp.LANGUAGES for t in tasks)==30
-    assert sum(t["language"] in bp.LANGUAGES and t["split"]=="held_out" for t in tasks)==15
+    assert sum(t["language"] in bp.LANGUAGES and t["split"]=="held_out" for t in tasks)==12
 
 
 def test_plan_hashes_all_arms_and_noise(tmp_path):

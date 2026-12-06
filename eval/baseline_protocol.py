@@ -56,6 +56,7 @@ def plan(tasks, root, *, source, split, snrs, arms=PRIMARY):
         if slot and not all(clip_valid(folder, t, i, slot) for i in range(len(t["turns"]))):
             missing.append({"task": t["id"], "reason": "complete consented human recording unavailable"})
             continue
+        noise_pairs = {}
         for snr in snrs:
             paths = paths_for(folder, t, snr)
             valid = all(p.is_file() for p in paths)
@@ -77,7 +78,11 @@ def plan(tasks, root, *, source, split, snrs, arms=PRIMARY):
                             valid = valid and meta["output_sha256"] == sha(p) and meta["clean_sha256"] == sha(clean) \
                                 and float(meta["snr_db"]) == float(snr) and abs(float(meta["achieved_snr_db"])-float(snr)) <= .05 \
                                 and bool(meta["noise_sha256"])
-                except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+                            pairing = (meta["noise_sha256"], meta["seed"], meta["offset_samples"])
+                            if i in noise_pairs and noise_pairs[i] != pairing:
+                                valid = False
+                            noise_pairs.setdefault(i, pairing)
+                except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError):
                     valid = False
             if not valid:
                 missing.append({"task": t["id"], "snr": snr, "reason": "missing/invalid paired audio or provenance"})
