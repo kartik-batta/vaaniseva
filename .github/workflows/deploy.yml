@@ -1,6 +1,8 @@
 # Deploys VaaniSeva to Cloud Run from main, using keyless Workload Identity Federation.
 # One-time setup: run deploy/setup_github_deploy.sh in Google Cloud Shell, then add the four
-# GCP_* repository variables it prints. No cloud key is stored in GitHub.
+# GCP_* variables it prints, either to the `gemini-live` environment or as repository variables.
+# No cloud key is stored in GitHub. This job never references the GEMINI_API_KEY secret, so GitHub
+# does not expose it here even though the environment holds it.
 name: Deploy to Cloud Run
 
 on:
@@ -26,7 +28,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: production
+    environment: gemini-live
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +44,7 @@ jobs:
         run: |
           for v in GCP_PROJECT GCP_WIF_PROVIDER GCP_DEPLOY_SA; do
             if [ -z "${!v}" ]; then
-              echo "::error::Repository variable $v is missing. Run deploy/setup_github_deploy.sh in Cloud Shell first."
+              echo "::error::Variable $v is missing. Add it to the gemini-live environment (or as a repository variable); deploy/setup_github_deploy.sh prints the values."
               exit 1
             fi
           done

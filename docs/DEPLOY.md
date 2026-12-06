@@ -10,7 +10,7 @@ Everything here happens in a browser: Google Cloud Shell, GitHub, and the deploy
 4. Run `bash setup.sh <your-project-id>`.
     - When asked, paste your Gemini API key. The input is hidden, and the key goes straight into Secret Manager.
     - Note the **team access code** it prints. That code is what protects the deployed app.
-5. In GitHub, open **Settings → Secrets and variables → Actions → Variables** and add the four values it prints: `GCP_PROJECT`, `GCP_REGION`, `GCP_DEPLOY_SA`, `GCP_WIF_PROVIDER`. These are identifiers, not secrets.
+5. In GitHub, add the four values it prints, `GCP_PROJECT`, `GCP_REGION`, `GCP_DEPLOY_SA` and `GCP_WIF_PROVIDER`, as variables in either of two places: the `gemini-live` environment (**Settings → Environments → gemini-live → Environment variables**), or **Settings → Secrets and variables → Actions → Variables**. They are identifiers, not secrets.
 
 **What the setup does, and why it is safe**
 

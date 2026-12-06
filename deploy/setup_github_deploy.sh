@@ -88,7 +88,8 @@ gcloud iam service-accounts add-iam-policy-binding "$DEPLOY_SA" --role=roles/iam
   --member="principalSet://iam.googleapis.com/projects/${NUMBER}/locations/global/workloadIdentityPools/${POOL}/attribute.repository/${REPO}" \
   >/dev/null
 
-echo "6/6 Done. In GitHub: Settings > Secrets and variables > Actions > Variables tab, add:"
+echo "6/6 Done. In GitHub add these variables to the gemini-live environment (Settings > Environments)"
+echo "    or as repository variables (Settings > Secrets and variables > Actions > Variables):"
 echo
 echo "   GCP_PROJECT       = $PROJECT"
 echo "   GCP_REGION        = $REGION"
