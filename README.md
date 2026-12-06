@@ -104,6 +104,8 @@ If the model rejects an optional feature (custom vocabulary, compression, thinki
 
 ## Tests and evaluation
 
+**No local setup?** The *Live integration (Gemini)* GitHub Actions workflow runs the smoke test, the benchmark tasks and the behaviour scenarios against the real API. Your key stays in a GitHub environment secret, never printed or uploaded. See [docs/CI.md](docs/CI.md).
+
 ```bash
 cd backend && pytest -q          # rules, tools, FHIR, API, and the Live bridge against a scripted fake Gemini session
 ```
@@ -146,9 +148,10 @@ It runs a single instance, because the prototype keeps dashboard state in memory
 backend/app/   main.py (API, WebSocket), live_bridge.py, tools.py, rules.py, fhir.py, store.py, offline.py, prompt.py, config.py
 deploy/        cloud_run.sh (one-command deploy)
 backend/scripts/ live_smoke.py (Gemini Live spike)
-backend/tests/ pytest suite (45 tests)
+backend/tests/ pytest suite (52 tests)
+scripts/       secret_guard.py (find/redact secrets; used by CI)
 frontend/      React + Vite PWA: voice console, voice notes (offline), read-back card, live meters, ANM dashboard, benchmark recorder; audio worklets in public/
-eval/          benchmark tasks, noise mixer, noisy-set generator, runner
+eval/          benchmark tasks, noise mixer and generator, TTS test audio, runner, scenarios, report
 docs/          AGILE_PLAN.md: sprints, backlog, definition of done
 ```
 

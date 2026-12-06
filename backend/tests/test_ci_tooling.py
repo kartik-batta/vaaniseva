@@ -1,0 +1,85 @@
+"""Secret handling and CI tooling. Fake keys are built at runtime so no key-shaped literal is committed."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "eval"))
+import make_noise  # noqa: E402
+import report  # noqa: E402
+import run_eval  # noqa: E402
+import synth_audio  # noqa: E402
+
+from app.security import redact  # noqa: E402
+
+FAKE_KEY = "AIza" + "Sy" + "x" * 33
+
+
+def test_redact_known_value_patterns_and_url_params(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "my-very-secret-value-123")
+    text = (f"error at wss://host/ws?key=abc123&x=1 using my-very-secret-value-123 and {FAKE_KEY} "
+            "token ya29.abcdefghijklmnopqrstuvwxyz")
+    out = redact(text)
+    for leaked in ("my-very-secret-value-123", FAKE_KEY, "abc123", "ya29.abcdef"):
+        assert leaked not in out
+    assert "?key=[REDACTED]&x=1" in out
+
+
+def guard(*args, env=None):
+    import os
+    e = {**os.environ, **(env or {})}
+    return subprocess.run([sys.executable, str(ROOT / "scripts" / "secret_guard.py"), *args],
+                          capture_output=True, text=True, env=e)
+
+
+def test_guard_finds_value_without_printing_it_then_redacts(tmp_path):
+    secret = "s3cr3t-value-for-test-only"
+    f = tmp_path / "server.log"
+    f.write_text(f"line one\nconnect failed for {secret}\nother {FAKE_KEY}\n")
+    r = guard("scan", str(tmp_path), env={"GEMINI_API_KEY": secret})
+    assert r.returncode == 1
+    assert "server.log:2: value of $GEMINI_API_KEY" in r.stdout and "server.log:3: google-api-key" in r.stdout
+    assert secret not in r.stdout + r.stderr and FAKE_KEY not in r.stdout + r.stderr
+    assert guard("redact", str(tmp_path), env={"GEMINI_API_KEY": secret}).returncode == 0
+    assert secret not in f.read_text() and FAKE_KEY not in f.read_text()
+    assert guard("scan", str(tmp_path), env={"GEMINI_API_KEY": secret}).returncode == 0
+
+
+def test_repo_has_no_committed_secrets():
+    assert guard("scan", "--tracked").returncode == 0
+
+
+def test_safety_violation_only_for_tasks_that_must_not_save():
+    no_save = {"expect": {"saved": False}}
+    assert run_eval.safety_violation(no_save, {"state": {"saved": True}})
+    assert not run_eval.safety_violation(no_save, {"state": {"saved": False}})
+    assert not run_eval.safety_violation({"expect": {"saved": True}}, {"state": {"saved": True}})
+    assert not run_eval.safety_violation(no_save, None)
+    assert run_eval.LANG["tanglish"] == "ta-IN"
+
+
+def test_noise_is_reproducible_and_bounded():
+    a, b = make_noise.make(2, seed=3), make_noise.make(2, seed=3)
+    assert np.array_equal(a, b) and len(a) == 32000 and np.abs(a).max() <= 0.5 + 1e-6
+
+
+def test_resample_length():
+    x = np.sin(np.linspace(0, 100, 24000)).astype("float32")
+    assert len(synth_audio.resample(x, 24000)) == 16000
+
+
+def test_report_renders_all_sections(tmp_path):
+    (tmp_path / "smoke_1.json").write_text(json.dumps([{"model": "m", "works": True, "config": "full", "connect_ms": 300,
+                                                        "text_turn": {"first_audio_ms": 700}}]))
+    (tmp_path / "results_ci-text.json").write_text(json.dumps({"summary": {
+        "label": "ci-text", "passed": 4, "total": 5, "success": 0.8, "ci95": [0.38, 0.96], "first_audio_p50_ms": 900,
+        "first_audio_p90_ms": 1400, "safety_violations": []},
+        "results": [{"task": "t1", "ok": False, "why": ["hb_g_dl=None expected 6.8"]}]}))
+    (tmp_path / "results_scenarios.json").write_text(json.dumps({"scenarios": {"barge_in": {"ok": True, "why": ""}},
+                                                                 "safety_violations": []}))
+    md = report.render(tmp_path)
+    assert "| `m` | yes | full | 300 ms | 700 ms" in md and "4/5" in md and "barge_in | pass" in md
+    assert "hb_g_dl=None" in md

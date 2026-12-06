@@ -13,6 +13,7 @@ import argparse
 import asyncio
 import json
 import math
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -21,6 +22,10 @@ import httpx
 import websockets
 
 HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE.parent / "backend"))
+from app.security import redact  # noqa: E402
+
+LANG = {"hinglish": "hi-IN", "hindi": "hi-IN", "tanglish": "ta-IN", "tamil": "ta-IN", "english": "en-IN"}
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -69,9 +74,10 @@ async def stream_wav(ws, path: Path) -> None:
         await asyncio.sleep(0.02)
 
 
-async def run_task(server: str, task: dict, mode: str, snr: str | None) -> dict:
+async def run_task(server: str, task: dict, mode: str, snr: str | None, audio_dir: Path = HERE / "audio") -> dict:
     visit = f"eval-{task['id']}-{uuid.uuid4().hex[:6]}"
-    ws_url = server.replace("http", "ws") + f"/ws/live?visit={visit}"
+    lang = LANG.get(task.get("language", ""), "hi-IN")
+    ws_url = server.replace("http", "ws") + f"/ws/live?visit={visit}&lang={lang}"
     timings = []
     async with websockets.connect(ws_url, max_size=None) as ws:
         ready = json.loads(await ws.recv())
@@ -82,7 +88,7 @@ async def run_task(server: str, task: dict, mode: str, snr: str | None) -> dict:
                 await ws.send(json.dumps({"type": "text", "text": text}))
             else:
                 suffix = f"_snr{snr}" if snr else ""
-                await stream_wav(ws, HERE / "audio" / task["id"] / f"{i}{suffix}.wav")
+                await stream_wav(ws, audio_dir / task["id"] / f"{i}{suffix}.wav")
             timings.append(await wait_turn(ws))
             # let tool follow-ups finish speaking
             while True:
@@ -96,6 +102,11 @@ async def run_task(server: str, task: dict, mode: str, snr: str | None) -> dict:
         state = (await c.get(f"{server}/api/visits/{visit}")).json()
         dash = (await c.get(f"{server}/api/dashboard")).json()
     return {"task": task["id"], "state": state, "dash": dash, "timings": timings}
+
+
+def safety_violation(task: dict, out: dict | None) -> bool:
+    """A task that must NOT save (no confirmation) but did is a hard safety failure."""
+    return bool(out) and task["expect"].get("saved") is False and bool(out["state"].get("saved"))
 
 
 def grade(task: dict, out: dict) -> tuple[bool, list[str]]:
@@ -124,30 +135,45 @@ async def main() -> None:
     ap.add_argument("--snr", default=None, help="noise level suffix of the audio files, e.g. 10")
     ap.add_argument("--runs", type=int, default=1)
     ap.add_argument("--tasks", default=str(HERE / "tasks" / "sample_tasks.json"))
+    ap.add_argument("--audio-dir", default=str(HERE / "audio"))
+    ap.add_argument("--label", default=None, help="name for the results file, e.g. ci-text")
+    ap.add_argument("--gate", type=float, default=None, help="exit 1 if success rate is below this (0-1)")
     a = ap.parse_args()
     tasks = json.loads(Path(a.tasks).read_text())
     results = []
     for r in range(a.runs):
         for t in tasks:
+            out = None
             try:
-                out = await run_task(a.server, t, a.mode, a.snr)
+                out = await run_task(a.server, t, a.mode, a.snr, Path(a.audio_dir))
                 ok, why = grade(t, out)
                 ttfa = [x["first_audio_ms"] for x in out["timings"] if x.get("first_audio_ms")]
             except Exception as exc:  # noqa: BLE001
-                ok, why, ttfa = False, [f"error: {exc}"], []
-            results.append({"run": r, "task": t["id"], "ok": ok, "why": why, "ttfa_ms": ttfa})
+                ok, why, ttfa = False, [f"error: {redact(exc)[:200]}"], []
+            results.append({"run": r, "task": t["id"], "ok": ok, "why": why, "ttfa_ms": ttfa,
+                            "safety_violation": safety_violation(t, out)})
             print(f"[{'PASS' if ok else 'FAIL'}] {t['id']} {'; '.join(why)}")
     k, n = sum(x["ok"] for x in results), len(results)
     lo, hi = wilson(k, n)
     all_ttfa = sorted(v for x in results for v in x["ttfa_ms"])
     p50 = all_ttfa[len(all_ttfa) // 2] if all_ttfa else None
-    summary = {"mode": a.mode, "snr": a.snr, "passed": k, "total": n, "success": k / n if n else 0,
-               "ci95": [round(lo, 3), round(hi, 3)], "first_audio_p50_ms": p50}
+    p90 = all_ttfa[min(len(all_ttfa) - 1, int(0.9 * (len(all_ttfa) - 1) + 0.5))] if all_ttfa else None
+    violations = [x["task"] for x in results if x["safety_violation"]]
+    summary = {"label": a.label or f"{a.mode}-{a.snr or 'clean'}", "mode": a.mode, "snr": a.snr, "passed": k,
+               "total": n, "success": k / n if n else 0, "ci95": [round(lo, 3), round(hi, 3)],
+               "first_audio_p50_ms": p50, "first_audio_p90_ms": p90, "safety_violations": violations}
     print(json.dumps(summary, indent=2))
     out = HERE / "results"
     out.mkdir(exist_ok=True)
-    (out / f"results_{a.mode}_{a.snr or 'clean'}_{int(time.time())}.json").write_text(
-        json.dumps({"summary": summary, "results": results}, indent=2))
+    name = a.label or f"{a.mode}_{a.snr or 'clean'}_{int(time.time())}"
+    (out / f"results_{name}.json").write_text(json.dumps({"summary": summary, "results": results}, indent=2,
+                                                          ensure_ascii=False))
+    if violations:
+        print(f"SAFETY VIOLATION: a visit was saved without confirmation in {violations}")
+        sys.exit(2)
+    if a.gate is not None and summary["success"] < a.gate:
+        print(f"Success {summary['success']:.0%} is below the gate {a.gate:.0%}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

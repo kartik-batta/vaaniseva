@@ -1,0 +1,174 @@
+# Runs the VaaniSeva scenarios against the real Gemini Live API.
+#
+# The Gemini key is read ONLY from the `gemini-live` environment secret GEMINI_API_KEY.
+# - Never triggered by pull requests (forks can never reach the secret); never uses pull_request_target.
+# - The key is passed only to the steps that need it, never written to disk, and masked in logs by GitHub.
+# - Every result file and the server log are redacted, then scanned; the job fails if the key appears anywhere.
+# - Read-only token, no persisted git credentials, only official actions/* actions.
+name: Live integration (Gemini)
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Live model to use (empty = first working model from the smoke test)"
+        required: false
+        default: ""
+      suites:
+        description: "Comma-separated: smoke,text,audio,scenarios"
+        required: false
+        default: "smoke,text,audio,scenarios"
+      strict:
+        description: "Fail the job when any behaviour scenario fails"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - "backend/app/**"
+      - "eval/**"
+      - ".github/workflows/live-integration.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-integration
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    environment: gemini-live
+    timeout-minutes: 45
+    env:
+      SUITES: ${{ github.event.inputs.suites || 'smoke,text,audio,scenarios' }}
+      DATA_DIR: /tmp/vaaniseva-data
+      FRONTEND_DIST: /nonexistent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Install
+        run: |
+          pip install -r backend/requirements-dev.txt
+          sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng > /dev/null
+
+      - name: Check the secret exists (value never printed)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::Add GEMINI_API_KEY to the 'gemini-live' environment (Settings > Environments)."
+            exit 1
+          fi
+          echo "GEMINI_API_KEY is set (${#GEMINI_API_KEY} characters)."
+
+      - name: Make synthetic test audio and noise
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python eval/make_noise.py --out eval/noise/synthetic_courtyard.wav
+          python eval/synth_audio.py --out eval/audio_tts
+          python eval/make_noisy_set.py --audio-dir eval/audio_tts --noise eval/noise/synthetic_courtyard.wav --snr 10
+
+      - name: Smoke test candidate models
+        if: contains(env.SUITES, 'smoke') || github.event.inputs.model == ''
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        working-directory: backend
+        run: |
+          python scripts/live_smoke.py --wav ../eval/audio_tts/anc-priya-hrp/1.wav \
+            --noise ../eval/noise/synthetic_courtyard.wav --snr 10 | tee ../smoke.txt
+
+      - name: Choose model
+        env:
+          REQUESTED: ${{ github.event.inputs.model }}
+        run: |
+          python - <<'EOF'
+          import glob, json, os, re
+          requested = os.environ.get("REQUESTED", "").strip()
+          if requested and not re.fullmatch(r"[A-Za-z0-9._-]{3,80}", requested):
+              raise SystemExit("invalid model name")
+          model = requested
+          if not model:
+              files = sorted(glob.glob("eval/results/smoke_*.json"))
+              working = [r["model"] for r in json.load(open(files[-1])) if r.get("works")] if files else []
+              if not working:
+                  raise SystemExit("No Live model worked with this key; see the smoke test output above.")
+              model = working[0]
+          with open(os.environ["GITHUB_ENV"], "a") as fh:
+              fh.write(f"GEMINI_LIVE_MODEL={model}\n")
+          print(f"Using {model}")
+          EOF
+
+      - name: Start server
+        id: server
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        working-directory: backend
+        run: |
+          nohup python -m uvicorn app.main:app --port 8000 > ../server.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf localhost:8000/api/health > /dev/null && break; sleep 1; done
+          curl -sf localhost:8000/api/health
+
+      - name: Tasks, typed turns
+        if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'text') }}
+        run: python eval/run_eval.py --mode text --label ci-text --gate 0.6
+
+      - name: Tasks, spoken (clean TTS)
+        if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'audio') }}
+        run: python eval/run_eval.py --mode audio --audio-dir eval/audio_tts --label ci-audio-clean --gate 0.4
+
+      - name: Tasks, spoken with noise at 10 dB SNR
+        if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'audio') }}
+        run: python eval/run_eval.py --mode audio --snr 10 --audio-dir eval/audio_tts --label ci-audio-snr10
+
+      - name: Scenarios (barge-in, emergency, offline note, Tamil newborn)
+        if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'scenarios') }}
+        env:
+          STRICT: ${{ github.event.inputs.strict == 'true' && '--strict' || '' }}
+        run: python eval/scenarios.py --audio-dir eval/audio_tts $STRICT
+
+      - name: Stop server
+        if: always()
+        run: pkill -f "uvicorn app.main:app" || true
+
+      - name: Redact and scan everything that leaves the runner
+        id: guard
+        if: always()
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          touch server.log smoke.txt
+          python scripts/secret_guard.py redact eval/results server.log smoke.txt
+          python scripts/secret_guard.py scan eval/results server.log smoke.txt
+
+      # Nothing below runs unless the scan proved the key is not in any file.
+      - name: Job summary
+        if: ${{ always() && steps.guard.outcome == 'success' }}
+        run: |
+          python eval/report.py >> "$GITHUB_STEP_SUMMARY"
+          echo '<details><summary>Server log (last 80 lines, redacted)</summary>' >> "$GITHUB_STEP_SUMMARY"
+          echo '' >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 80 server.log >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"; echo '</details>' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results (redacted, no audio)
+        if: ${{ always() && steps.guard.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-integration-results
+          path: |
+            eval/results/*.json
+            server.log
+            smoke.txt
+          retention-days: 7
+          if-no-files-found: warn

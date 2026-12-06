@@ -17,6 +17,7 @@ from google.genai import types
 
 from .config import Settings
 from .fhir import new_id, now_iso
+from .security import redact
 from .store import Store
 from .tools import ToolRouter, declarations
 
@@ -88,7 +89,7 @@ class OfflineNotes:
         try:
             data = await extract(wav, self.s, self.generate or default_generate(self.s))
         except Exception as exc:  # noqa: BLE001 - keep the note so it can be retried or entered by hand
-            note.update(status="failed", error=f"Extraction failed: {str(exc)[:200]}")
+            note.update(status="failed", error=f"Extraction failed: {redact(exc)[:200]}")
             return self.view(note)
         note["transcript"] = data.get("transcript", "")
         found = await router.call("get_beneficiary_history", {"query": data.get("beneficiary_query", "")})

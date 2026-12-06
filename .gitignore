@@ -9,3 +9,7 @@ data/
 eval/audio/
 eval/results/
 .DS_Store
+eval/audio_tts/
+eval/noise/
+server.log
+smoke.txt
