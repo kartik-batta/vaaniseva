@@ -309,6 +309,8 @@ async def main() -> int:
         res["seconds"] = round(time.perf_counter() - t0, 1)
         results[name] = res
         print(f"[{'PASS' if res['ok'] else 'FAIL'}] {name} {res.get('why', '')}")
+        metrics = {k: v for k, v in res.items() if k not in ("ok", "why", "tools", "conversation")}
+        print(f"      metrics: {redact(json.dumps(metrics, ensure_ascii=False))[:300]}")
         if not res["ok"]:
             for line in res.get("conversation", [])[-12:]:
                 print(f"      {redact(line)[:200]}")
