@@ -60,6 +60,10 @@ npm run dev                     # http://localhost:5173
 
 Open the voice console, tap the mic and say: *"Priya Devi ka visit hai, MCP 4471. Saatwa mahina, BP 140 by 90, Hb saat point do, weight chhappan kilo."* Then interrupt the read-back with *"ruko, BP 150 by 100 tha"*, and confirm with *"haan, save karo"*. Switch to **ANM dashboard** to see the high-risk queue, outbox and FHIR counts.
 
+Pick **Tamil / Tanglish** in the language box for a newborn (HBNC) visit, e.g. *"Lakshmi baby visit, MCP 7730. Baby-ku ezhu naal aachu, weight 2400 grams, temperature 36.9, breastfeeding nalla irukku"*, then confirm with *"aamaa, sari"*.
+
+**Weak signal?** In the **Voice notes** tab the ASHA records the whole visit offline. The note waits in the phone's storage (IndexedDB) and uploads when the signal returns. Gemini then extracts the same fields the live agent uses, and the draft waits for her on-screen confirmation. Rules decide the flags, the raw audio is deleted once she confirms, and referral, SMS and 102 can be triggered from the same card.
+
 No mic or no key? `POST /api/sim/tool` runs any tool without Gemini; the tests show the full flow.
 
 ## Sprint 0: check Gemini Live with your key (VS-2)
@@ -93,6 +97,8 @@ Results go to `eval/results/smoke_<time>.json`. Put the first working model in `
 | `VAD_SILENCE_MS` | `600` | End-of-turn silence |
 | `TRANSCRIPTION_CUSTOM_VOCAB` | `true` | Health terms and names for input transcription |
 | `FHIR_BACKEND` | `local` | `gcp` plus `FHIR_STORE_PATH` for Cloud Healthcare API |
+| `OFFLINE_MODEL` | `gemini-flash-latest` | Non-live model that extracts fields from offline voice notes |
+| `AGENT_LANGUAGE` | `hi-IN` | Default conversation language; the console can switch to `ta-IN` or `en-IN` per visit |
 
 If the model rejects an optional feature (custom vocabulary, compression, thinking), the bridge retries once with a minimal config.
 
@@ -119,17 +125,29 @@ The runner reports task success with a 95% Wilson interval and p50 first-audio t
 ## Deploy (Cloud Run)
 
 ```bash
-gcloud run deploy vaaniseva --source . --region asia-south1 \
-  --set-secrets GEMINI_API_KEY=gemini-api-key:latest --min-instances 1 --session-affinity --timeout 3600
+gcloud auth login && gcloud config set project <your-project>
+GEMINI_API_KEY=... ./deploy/cloud_run.sh               # private service
+ALLOW_PUBLIC=true ./deploy/cloud_run.sh                # public demo URL (synthetic data only)
+CREATE_FHIR_STORE=true ./deploy/cloud_run.sh           # also write to Cloud Healthcare API (FHIR R4)
 ```
+
+The script:
+
+- enables the APIs it needs
+- stores the key in Secret Manager and lets the service read it
+- optionally creates a FHIR store
+- deploys from source to `asia-south1` with WebSocket-friendly settings (session affinity, 60-minute timeout, CPU always on)
+
+It runs a single instance, because the prototype keeps dashboard state in memory. The always-on instance bills continuously, so delete the service after demo day: `gcloud run services delete vaaniseva --region asia-south1`.
 
 ## Project layout
 
 ```
-backend/app/   main.py (API, WebSocket), live_bridge.py, tools.py, rules.py, fhir.py, store.py, prompt.py, config.py
+backend/app/   main.py (API, WebSocket), live_bridge.py, tools.py, rules.py, fhir.py, store.py, offline.py, prompt.py, config.py
+deploy/        cloud_run.sh (one-command deploy)
 backend/scripts/ live_smoke.py (Gemini Live spike)
-backend/tests/ pytest suite (37 tests)
-frontend/      React + Vite PWA: voice console, read-back card, live meters, ANM dashboard, benchmark recorder; audio worklets in public/
+backend/tests/ pytest suite (45 tests)
+frontend/      React + Vite PWA: voice console, voice notes (offline), read-back card, live meters, ANM dashboard, benchmark recorder; audio worklets in public/
 eval/          benchmark tasks, noise mixer, noisy-set generator, runner
 docs/          AGILE_PLAN.md: sprints, backlog, definition of done
 ```

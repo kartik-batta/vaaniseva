@@ -60,7 +60,7 @@ export default function ReadBack({ visit, changed }) {
         </ul>
       )}
       <div className={`save-state ${visit.saved ? 'saved' : ''}`}>
-        {visit.saved ? 'Saved to FHIR store after spoken confirmation' : visit.complete ? 'Ready: waiting for "haan" after read-back' : 'Collecting fields'}
+        {visit.saved ? `Saved to FHIR store after ${visit.confirmed_via === 'voice' ? 'spoken' : 'on-screen'} confirmation` : visit.complete ? 'Ready: waiting for "haan" after read-back' : 'Collecting fields'}
       </div>
     </section>
   )

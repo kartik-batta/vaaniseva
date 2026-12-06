@@ -1,0 +1,119 @@
+"""Offline voice notes (VS-16).
+
+When the connection is too weak for a live conversation, the ASHA records the
+visit as a voice note. The phone keeps it until it is back online, then uploads
+it here. Gemini (non-live) extracts the same visit fields the live agent uses;
+the draft then waits for the ASHA to review and confirm it on screen. Nothing
+is saved without that confirmation, and the rules engine still decides flags.
+"""
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+from google.genai import types
+
+from .config import Settings
+from .fhir import new_id, now_iso
+from .store import Store
+from .tools import ToolRouter, declarations
+
+EXTRACT_PROMPT = """This is a voice note recorded by an ASHA health worker in India after a home visit.
+She may speak Hindi, Hinglish, Tamil, Tanglish or another Indian language, with background noise.
+
+Return JSON only:
+- transcript: what she said, in the script she used
+- beneficiary_query: the mother's or baby's name, or the MCP card number, exactly as said
+- visit_type: "anc" for a pregnancy visit, "hbnc" for a newborn visit
+- every visit field she clearly stated. If she corrected a value, use the corrected one.
+  Leave out anything she did not say. Never guess.
+"""
+
+Generate = Callable[..., Awaitable[Any]]
+
+
+def extraction_schema() -> types.Schema:
+    update = next(d for d in declarations() if d.name == "update_visit")
+    props = copy.deepcopy(update.parameters.properties)
+    props["transcript"] = types.Schema(type="STRING", description="Verbatim transcript")
+    props["beneficiary_query"] = types.Schema(type="STRING", description="Name or MCP card number as said")
+    return types.Schema(type="OBJECT", properties=props, required=["transcript", "beneficiary_query"])
+
+
+def default_generate(s: Settings) -> Generate:
+    from google import genai
+
+    client = genai.Client(vertexai=True) if s.use_vertex else genai.Client(api_key=s.api_key)
+    return client.aio.models.generate_content
+
+
+async def extract(wav: bytes, s: Settings, generate: Generate | None = None) -> dict[str, Any]:
+    generate = generate or default_generate(s)
+    resp = await generate(
+        model=s.offline_model,
+        contents=[types.Content(role="user", parts=[types.Part.from_bytes(data=wav, mime_type="audio/wav"),
+                                                    types.Part(text=EXTRACT_PROMPT)])],
+        config=types.GenerateContentConfig(response_mime_type="application/json",
+                                           response_schema=extraction_schema(), temperature=0),
+    )
+    return json.loads(resp.text)
+
+
+class OfflineNotes:
+    VISIT_FIELDS = set(extraction_schema().properties) - {"transcript", "beneficiary_query"}
+
+    def __init__(self, store: Store, settings: Settings, get_router: Callable[[str, str], ToolRouter],
+                 generate: Generate | None = None) -> None:
+        self.store = store
+        self.s = settings
+        self.get_router = get_router
+        self.generate = generate
+        self.notes: dict[str, dict[str, Any]] = {}
+
+    @property
+    def folder(self) -> Path:
+        return self.s.data_dir / "offline"
+
+    async def ingest(self, wav: bytes, asha_id: str, recorded_at: str | None) -> dict[str, Any]:
+        note_id = new_id()
+        visit_id = f"offline-{note_id[:8]}"
+        note = {"id": note_id, "visit_id": visit_id, "asha_id": asha_id, "recorded_at": recorded_at,
+                "received_at": now_iso(), "status": "processing", "transcript": "", "error": None}
+        self.notes[note_id] = note
+        self.folder.mkdir(parents=True, exist_ok=True)
+        (self.folder / f"{note_id}.wav").write_bytes(wav)
+        router = self.get_router(visit_id, asha_id)
+        try:
+            data = await extract(wav, self.s, self.generate or default_generate(self.s))
+        except Exception as exc:  # noqa: BLE001 - keep the note so it can be retried or entered by hand
+            note.update(status="failed", error=f"Extraction failed: {str(exc)[:200]}")
+            return self.view(note)
+        note["transcript"] = data.get("transcript", "")
+        found = await router.call("get_beneficiary_history", {"query": data.get("beneficiary_query", "")})
+        if not found.get("ok"):
+            note.update(status="failed", error=found.get("error"))
+            return self.view(note)
+        fields = {k: v for k, v in data.items() if k in self.VISIT_FIELDS and v not in (None, "", [])}
+        await router.call("update_visit", fields)
+        note["status"] = "needs_review"
+        self.store.log("offline_note_ingested", note_id=note_id, visit_id=visit_id, asha_id=asha_id,
+                       fields=sorted(fields))
+        return self.view(note)
+
+    async def confirm(self, note_id: str, by: str) -> dict[str, Any]:
+        note = self.notes[note_id]
+        router = self.get_router(note["visit_id"], note["asha_id"])
+        result = await router.confirm_by_tap(by)
+        if result.get("ok"):
+            note["status"] = "saved"
+            (self.folder / f"{note_id}.wav").unlink(missing_ok=True)  # raw audio deleted after confirmation
+        return {"result": result, "note": self.view(note)}
+
+    def view(self, note: dict[str, Any]) -> dict[str, Any]:
+        router = self.get_router(note["visit_id"], note["asha_id"])
+        return {**note, "visit": router.state() if router.beneficiary else None}
+
+    def list(self) -> list[dict[str, Any]]:
+        return [self.view(n) for n in sorted(self.notes.values(), key=lambda n: n["received_at"], reverse=True)]

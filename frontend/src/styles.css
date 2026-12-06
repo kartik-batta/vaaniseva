@@ -40,7 +40,7 @@ main { flex: 1; padding: 16px; max-width: 1440px; width: 100%; margin: 0 auto; }
 @media (max-width: 1100px) { .console { grid-template-columns: 1fr; } }
 
 .talk { display: flex; flex-direction: column; gap: 10px; min-height: 70vh; }
-.talk-head { display: flex; gap: 12px; align-items: center; }
+.talk-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .mic { width: 64px; height: 64px; border-radius: 50%; border: none; background: var(--navy); color: #fff; display: grid; place-items: center; flex: none; }
 .mic svg { width: 30px; height: 30px; }
 .mic.on { background: var(--maroon); box-shadow: 0 0 0 6px rgba(158, 27, 50, 0.18); }
@@ -124,3 +124,4 @@ main { flex: 1; padding: 16px; max-width: 1440px; width: 100%; margin: 0 auto; }
 .rec { min-height: 40px; border-radius: 10px; border: none; background: var(--navy); color: #fff; padding: 0 16px; }
 .rec.on { background: var(--maroon); }
 .rec:disabled { opacity: 0.4; }
+.lang { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; padding: 0 8px; font: inherit; color: var(--navy); background: #fff; }

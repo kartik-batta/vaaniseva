@@ -23,7 +23,11 @@ CUSTOM_VOCABULARY = [
     "ASHA", "ANM", "MCP card", "IFA", "TD1", "TD2", "Hb", "haemoglobin", "BP", "ANC", "HBNC", "PHC", "CHC",
     "102", "108", "oedema", "sujan", "pre-eclampsia", "Priya Devi", "Rekha Kumari", "Meena Kumari", "Lakshmi",
     "Rampur", "Sonpur", "Thiruvallur", "PMSMA", "Janani Suraksha Yojana", "calcium", "albendazole",
+    # Tamil / Tanglish newborn-care words
+    "paal", "kaichal", "valippu", "moochu", "manjal kaamalai", "thoppul", "kuzhandhai", "aamaa", "sari",
 ]
+
+LIVE_LANGUAGES = {"hi-IN", "en-IN", "ta-IN", "te-IN", "mr-IN", "bn-IN", "kn-IN", "ml-IN", "gu-IN"}
 
 
 def _bool(name: str, default: bool = False) -> bool:
@@ -35,6 +39,7 @@ class Settings:
     api_key: str | None = field(default_factory=lambda: os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
     use_vertex: bool = field(default_factory=lambda: _bool("GOOGLE_GENAI_USE_VERTEXAI"))
     model: str = field(default_factory=lambda: os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live"))
+    offline_model: str = field(default_factory=lambda: os.getenv("OFFLINE_MODEL", "gemini-flash-latest"))
     voice: str = field(default_factory=lambda: os.getenv("GEMINI_VOICE", "Kore"))
     language_code: str = field(default_factory=lambda: os.getenv("AGENT_LANGUAGE", "hi-IN"))
     thinking_level: str = field(default_factory=lambda: os.getenv("GEMINI_THINKING_LEVEL", ""))  # e.g. MINIMAL

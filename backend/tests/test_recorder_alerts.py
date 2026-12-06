@@ -37,7 +37,6 @@ def test_upload_and_list_recordings(client):
 
 
 @pytest.mark.parametrize("path,body,code", [
-    ("/api/eval/audio/..%2F..%2Fetc/0", None, 404),
     ("/api/eval/audio/unknown/0", None, 404),
     ("/api/eval/audio/anc-test/5", None, 400),
     ("/api/eval/audio/anc-test/0?speaker=a/b", None, 400),
@@ -46,6 +45,13 @@ def test_upload_and_list_recordings(client):
 def test_upload_rejects_bad_input(client, path, body, code):
     c, _ = client
     assert c.post(path, content=body if body is not None else wav_bytes()).status_code == code
+
+
+def test_path_traversal_is_refused(client):
+    c, root = client
+    r = c.post("/api/eval/audio/..%2F..%2Fetc/0", content=wav_bytes())
+    assert r.status_code in (404, 405)  # 405 when the built SPA catch-all route is mounted
+    assert not any(root.parent.rglob("0.wav"))
 
 
 def test_ack_alert():
