@@ -10,7 +10,7 @@ Everything here happens in a browser: Google Cloud Shell, GitHub, and the deploy
 4. Run `bash setup.sh <your-project-id>`.
     - When asked, paste your Gemini API key. The input is hidden, and the key goes straight into Secret Manager.
     - Note the **team access code** it prints. That code is what protects the deployed app.
-5. In GitHub, open **Settings → Secrets and variables → Actions → Variables** and add the four values it prints: `GCP_PROJECT`, `GCP_REGION`, `GCP_DEPLOY_SA`, `GCP_WIF_PROVIDER`. These are identifiers, not secrets.
+5. In GitHub, add the four values it prints, `GCP_PROJECT`, `GCP_REGION`, `GCP_DEPLOY_SA` and `GCP_WIF_PROVIDER`, as variables of the `production` environment (**Settings → Environments → production**). Repository variables also work. They are identifiers, not secrets.
 
 **What the setup does, and why it is safe**
 
@@ -37,6 +37,7 @@ gcloud run services delete vaaniseva --region asia-south1
 | Symptom | Fix |
 | --- | --- |
 | `allUsers` policy refused | Your organisation blocks public services. Re-run with `public` off, then open the app with `gcloud run services proxy vaaniseva --region asia-south1` in Cloud Shell and **Web preview** on port 8080. |
+| `Secret …/gemini-api-key/versions/latest was not found` | The secret is missing or empty. In Cloud Shell, run `read -rs v; printf '%s' "$v" \| gcloud secrets versions add gemini-api-key --data-file=-` and paste the key; if it does not exist yet, use `gcloud secrets create gemini-api-key --replication-policy=user-managed --locations=asia-south1 --data-file=-` instead. |
 | First build fails with a permission error | Grant the Compute Engine default service account the **Cloud Run Builder** role in IAM. |
 
 ## 3. Record the human-voice benchmark (#18)

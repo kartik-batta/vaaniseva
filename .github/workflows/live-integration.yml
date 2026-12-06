@@ -107,6 +107,7 @@ jobs:
 
       - name: Smoke test candidate models
         if: contains(env.SUITES, 'smoke') || github.event.inputs.model == ''
+        shell: bash
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         working-directory: backend

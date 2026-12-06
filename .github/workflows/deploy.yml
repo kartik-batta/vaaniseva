@@ -42,7 +42,7 @@ jobs:
         run: |
           for v in GCP_PROJECT GCP_WIF_PROVIDER GCP_DEPLOY_SA; do
             if [ -z "${!v}" ]; then
-              echo "::error::Repository variable $v is missing. Run deploy/setup_github_deploy.sh in Cloud Shell first."
+              echo "::error::Variable $v is missing. Add it to the production environment (or as a repository variable); deploy/setup_github_deploy.sh prints the values."
               exit 1
             fi
           done
@@ -57,6 +57,7 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
 
       - name: Deploy
+        shell: bash   # -eo pipefail: a failing deploy must fail this step even though it is piped to tee
         env:
           PROJECT: ${{ vars.GCP_PROJECT }}
           REGION: ${{ vars.GCP_REGION || 'asia-south1' }}
@@ -66,13 +67,15 @@ jobs:
         run: |
           # The auth step's credentials file must never be uploaded with the source.
           grep -q 'gha-creds' .gcloudignore || { echo "::error::.gcloudignore must exclude gha-creds-*.json"; exit 1; }
-          ./deploy/cloud_run.sh | tee deploy.txt
+          ./deploy/cloud_run.sh 2>&1 | tee deploy.txt
 
       - name: Check health and publish the URL
+        shell: bash
         env:
           PUBLIC: ${{ github.event.inputs.public }}
         run: |
-          url=$(grep -Eo 'https://[^ ]+\.run\.app' deploy.txt | head -n1)
+          url=$(grep -Eo 'https://[^ ]+\.run\.app' deploy.txt | head -n1 || true)
+          if [ -z "$url" ]; then echo "::error::The deploy produced no service URL; see the Deploy step."; exit 1; fi
           echo "### VaaniSeva deployed" >> "$GITHUB_STEP_SUMMARY"
           echo "URL: $url (enter the team access code when asked)" >> "$GITHUB_STEP_SUMMARY"
           if [ "$PUBLIC" = "true" ]; then
