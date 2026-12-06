@@ -2,6 +2,8 @@
 import hashlib
 import hmac
 import secrets
+import re
+from .persistence import PersistenceError, decode
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -75,12 +77,78 @@ class Sessions:
         self.entries[digest(token)] = session
         return token, session
 
+    def revoke(self, session):
+        session.revoked = True
+
     def rotate(self, token, session, role):
         del self.entries[digest(token)]
         session.revoked = True
         new, rotated = self.issue(session.workspace, role)
         rotated.expires = session.expires
         return new, rotated
+
+
+class DurableSessions(Sessions):
+    """Recover the same workspace for a still-valid cookie after process restart.
+
+    The workspace prefix is only a locator; possession of the random cookie secret
+    is required. Never expose its digest or payload in API responses.
+    """
+    def __init__(self, repository, factory):
+        super().__init__()
+        self.repository = repository
+        self.factory = factory
+
+    def get(self, token):
+        if not token or not re.fullmatch(r"[a-f0-9]{32}\.[A-Za-z0-9_-]{43}", token):
+            return None
+        workspace_id = token.split(".", 1)[0]
+        record = self.repository.load(workspace_id)
+        if not record:
+            return None
+        state = decode(record.payload)
+        auth = state.get("auth") or {}
+        if (auth.get("revoked") or auth.get("role") not in {"asha", "anm", "admin"}
+                or not isinstance(auth.get("expires_at"), (int, float)) or auth["expires_at"] <= time.time()
+                or not hmac.compare_digest(str(auth.get("digest", "")), digest(token))):
+            return None
+        key = digest(token)
+        cached = self.entries.get(key)
+        if cached and cached.valid() and cached.workspace.store.version == record.version and not cached.workspace.store.unavailable:
+            return cached
+        if cached and cached.active:
+            raise PersistenceError("Workspace changed during active operation; reconnect")
+        if not cached and len(self.entries) >= MAX_SESSIONS:
+            raise PersistenceError("Demo capacity reached")
+        workspace = self.factory(workspace_id, record)
+        session = Session(workspace, auth["role"], time.monotonic() + auth["expires_at"] - time.time())
+        self.entries[key] = session
+        return session
+
+    def issue(self, workspace, role):
+        token = f"{workspace.id}.{secrets.token_urlsafe(32)}"
+        expires_at = time.time() + TTL
+        with workspace.store.atomic():
+            workspace.auth = {"digest": digest(token), "role": role, "expires_at": expires_at, "revoked": False}
+        session = Session(workspace, role, time.monotonic() + TTL)
+        self.entries[digest(token)] = session
+        return token, session
+
+    def rotate(self, token, session, role):
+        workspace = session.workspace
+        new = f"{workspace.id}.{secrets.token_urlsafe(32)}"
+        with workspace.store.atomic():
+            workspace.auth = {**workspace.auth, "digest": digest(new), "role": role}
+        del self.entries[digest(token)]
+        session.revoked = True
+        rotated = Session(workspace, role, session.expires)
+        self.entries[digest(new)] = rotated
+        return new, rotated
+
+    def revoke(self, session):
+        with session.workspace.store.atomic():
+            session.workspace.auth = {**session.workspace.auth, "revoked": True}
+        session.revoked = True
 
 
 def role_for(code, settings):

@@ -9,6 +9,9 @@ is saved without that confirmation, and the rules engine still decides flags.
 from __future__ import annotations
 
 import copy
+import hashlib
+import re
+from .persistence import Conflict
 import json
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -83,36 +86,54 @@ class OfflineNotes:
     def folder(self) -> Path:
         return self.s.data_dir / "offline"
 
-    async def ingest(self, wav: bytes, asha_id: str, recorded_at: str | None) -> dict[str, Any]:
-        note_id = new_id()
-        visit_id = f"offline-{note_id[:8]}"
+    async def ingest(self, wav: bytes, asha_id: str, recorded_at: str | None, client_note_id: str | None = None) -> dict[str, Any]:
+        if client_note_id is not None and not re.fullmatch(r"[a-f0-9-]{36}", client_note_id):
+            raise ValueError("Invalid client note ID")
+        note_id = client_note_id or new_id()
+        audio_hash = hashlib.sha256(wav).hexdigest()
+        if note_id in self.notes:
+            existing = self.notes[note_id]
+            if existing.get("audio_sha256") != audio_hash:
+                raise Conflict("Client note ID already used with different audio")
+            return self.view(existing)
+        visit_id = f"offline-{note_id}"
         note = {"id": note_id, "visit_id": visit_id, "asha_id": asha_id, "recorded_at": recorded_at,
                 "received_at": now_iso(), "status": "processing", "transcript": "", "error": None}
-        self.notes[note_id] = note
-        self.folder.mkdir(parents=True, exist_ok=True)
-        (self.folder / f"{note_id}.wav").write_bytes(wav)
-        router = self.get_router(visit_id, asha_id)
+        note["audio_sha256"] = audio_hash
+        with self.store.atomic():
+            self.notes[note_id] = note
+            router = self.get_router(visit_id, asha_id)
+        if not self.store.repository:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            (self.folder / f"{note_id}.wav").write_bytes(wav)
+        # Durable mode processes the upload from memory and persists metadata only, never raw audio.
         try:
             data = await extract(wav, self.s, self.generate or default_generate(self.s))
         except Exception as exc:  # noqa: BLE001 - keep the note so it can be retried or entered by hand
-            note.update(status="failed", error=f"Extraction failed: {redact(exc)[:200]}")
+            with self.store.atomic():
+                note.update(status="failed", error=f"Extraction failed: {redact(exc)[:200]}")
             return self.view(note)
-        note["transcript"] = data.get("transcript", "")
+        with self.store.atomic():
+            note["transcript"] = data.get("transcript", "")
         router.on_user_text(note["transcript"])
         found = await router.call("get_beneficiary_history", {"query": data.get("beneficiary_query", "")})
         if not found.get("ok") or not found.get("identity_verified"):
-            note.update(status="failed", error=found.get("error") or "Repeat the beneficiary name and MCP card in the note.")
+            with self.store.atomic():
+                note.update(status="failed", error=found.get("error") or "Repeat the beneficiary name and MCP card in the note.")
             return self.view(note)
         fields = {k: v for k, v in data.items() if k in self.VISIT_FIELDS and v is not None and v != ""}
-        note["extracted_fields"] = sorted(fields)
-        note["model_keys"] = sorted(data)
+        with self.store.atomic():
+            note["extracted_fields"] = sorted(fields)
+            note["model_keys"] = sorted(data)
         updated = await router.call("update_visit", fields)
         if not updated.get("ok"):
-            note.update(status="failed", error=updated.get("error"))
+            with self.store.atomic():
+                note.update(status="failed", error=updated.get("error"))
             return self.view(note)
-        note["status"] = "needs_review"
-        self.store.log("offline_note_ingested", note_id=note_id, visit_id=visit_id, asha_id=asha_id,
-                       fields=sorted(fields))
+        with self.store.atomic():
+            note["status"] = "needs_review"
+            self.store.log("offline_note_ingested", note_id=note_id, visit_id=visit_id, asha_id=asha_id,
+                           fields=sorted(fields))
         return self.view(note)
 
     async def confirm(self, note_id: str, by: str, revision: str) -> dict[str, Any]:
@@ -120,10 +141,11 @@ class OfflineNotes:
         router = self.get_router(note["visit_id"], note["asha_id"])
         if note["status"] not in {"needs_review", "saved"}:
             return {"result": {"ok": False, "error": "Note is not ready for review."}, "note": self.view(note)}
-        result = await router.confirm_by_tap(by, revision)
-        if result.get("ok"):
+        def mark_saved():
             note["status"] = "saved"
-            (self.folder / f"{note_id}.wav").unlink(missing_ok=True)  # raw audio deleted after confirmation
+        result = await router.confirm_by_tap(by, revision, on_saved=mark_saved)
+        if result.get("ok"):
+            (self.folder / f"{note_id}.wav").unlink(missing_ok=True)  # local-only raw audio deleted after confirmation
         return {"result": result, "note": self.view(note)}
 
     def view(self, note: dict[str, Any]) -> dict[str, Any]:

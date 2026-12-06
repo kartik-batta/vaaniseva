@@ -137,6 +137,36 @@ class ToolRouter:
         self.transport_revision: str | None = None
         self.transport_results: dict[str, Any] = {}
         self.notification_results: dict[str, Any] = {}
+        self.transport_receipts: dict[str, Any] = {}
+
+    def durable_state(self):
+        return {"asha_id": self.asha_id, "beneficiary_id": (self.beneficiary or {}).get("id"),
+                "visit_type": self.visit_type, "draft": self.draft, "identity_verified": self.identity_verified,
+                "revision_number": self.confirmation.revision_number, "saved": self.saved_visit is not None,
+                "alerted_emergency": self.alerted_emergency, "cost_rs": self.cost_rs,
+                "transport_results": self.transport_results, "transport_receipts": self.transport_receipts,
+                "notification_results": self.notification_results}
+
+    def restore_durable(self, state):
+        self.asha_id = state["asha_id"]
+        self.beneficiary = self.store.beneficiaries.get(state["beneficiary_id"])
+        self.visit_type = state["visit_type"]
+        self.draft = state["draft"]
+        self.identity_verified = state["identity_verified"]
+        self.saved_visit = next((v for v in self.store.visits if v["id"] == self.visit_id), None)
+        if bool(self.saved_visit) != state["saved"]:
+            raise ValueError("Inconsistent committed visit snapshot")
+        self.confirmation.revision_number = state["revision_number"]
+        self.alerted_emergency = state["alerted_emergency"]
+        self.cost_rs = state["cost_rs"]
+        self.transport_results = state["transport_results"]
+        self.transport_receipts = state["transport_receipts"]
+        self.notification_results = state["notification_results"]
+        self.recent_calls.clear()
+        self.invalidate_input()  # never restore pending voice consent or a resume handle
+
+    def action_key(self, action):
+        return hashlib.sha256(f"{self.visit_id}:{(self.beneficiary or {}).get('id')}:{action}".encode()).hexdigest()
 
     # ------------------------------------------------------------ transcripts
     def on_user_text(self, text: str, final: bool = True) -> None:
@@ -224,7 +254,8 @@ class ToolRouter:
     # ---------------------------------------------------------------- dispatch
     async def call(self, name: str, args: dict[str, Any] | None) -> dict[str, Any]:
         async with self.call_lock:
-            return await self._call_locked(name, args)
+            with self.store.atomic():
+                return await self._call_locked(name, args)
 
     async def _call_locked(self, name: str, args: dict[str, Any] | None) -> dict[str, Any]:
         args = dict(args or {})
@@ -248,18 +279,21 @@ class ToolRouter:
 
     FOLLOW_UP_TOOLS = {"book_referral", "request_transport", "notify_beneficiary", "escalate_to_anm"}
 
-    async def confirm_by_tap(self, by: str, revision: str) -> dict[str, Any]:
+    async def confirm_by_tap(self, by: str, revision: str, on_saved=None) -> dict[str, Any]:
         """Confirm exactly the offline draft displayed to the reviewer."""
         async with self.call_lock:
-            if revision != self.revision_token() or not self.identity_verified:
-                return {"ok": False, "error": "Draft changed or identity is unverified. Review it again."}
-            self.tap_confirmed_by = by
-            try:
-                result = await self._t_save_visit(confirmed=True)
-            finally:
-                self.tap_confirmed_by = None
-            self.store.log("tap_confirmation", visit_id=self.visit_id, by=by, ok=result.get("ok", False))
-            return result
+            with self.store.atomic():
+                if revision != self.revision_token() or not self.identity_verified:
+                    return {"ok": False, "error": "Draft changed or identity is unverified. Review it again."}
+                self.tap_confirmed_by = by
+                try:
+                    result = await self._t_save_visit(confirmed=True)
+                finally:
+                    self.tap_confirmed_by = None
+                if result.get("ok") and on_saved:
+                    on_saved()
+                self.store.log("tap_confirmation", visit_id=self.visit_id, by=by, ok=result.get("ok", False))
+                return result
 
     def state(self) -> dict[str, Any]:
         a = rules.assess(self.draft, self.visit_type, (self.beneficiary or {}).get("visits"))
@@ -298,7 +332,7 @@ class ToolRouter:
             self.identity_verified = False
             self.draft = {}
             self.alerted_emergency = False
-            self.transport_results.clear()
+            self.transport_results = {}
             self.notification_results.clear()
             self.changed_revision()
             return {"ok": False, "error": "No beneficiary uniquely matched; repeat name and MCP card together."}
@@ -309,7 +343,7 @@ class ToolRouter:
             self.identity_verified = False
             self.alerted_emergency = False
             self.recent_calls.clear()
-            self.transport_results.clear()
+            self.transport_results = dict(self.transport_receipts.get(b["id"], {}))
             self.notification_results.clear()
             self.changed_revision()
         # Model tool arguments alone never establish identity; use the observed ASHA text.
@@ -340,7 +374,7 @@ class ToolRouter:
         if emergency:
             self.alerted_emergency = True
             self.store.add_alert(self.beneficiary, "emergency",
-                                 "; ".join(allowed[s][1] for s in emergency), self.asha_id)
+                                 "; ".join(allowed[s][1] for s in emergency), self.asha_id, self.action_key("emergency"))
 
     async def _t_update_visit(self, **fields: Any) -> dict[str, Any]:
         if not self.beneficiary:
@@ -380,7 +414,7 @@ class ToolRouter:
         if st["risk_level"] == "emergency" and not self.alerted_emergency:
             self.alerted_emergency = True
             reasons = "; ".join(f["message"] for f in st["risk_flags"] if f["severity"] == "emergency")
-            self.store.add_alert(self.beneficiary, "emergency", reasons, self.asha_id)
+            self.store.add_alert(self.beneficiary, "emergency", reasons, self.asha_id, self.action_key("emergency"))
         self.store.publish("draft", {"visit": st})
         guidance = ("Call begin_readback and speak its exact text; ask for explicit save permission." if st["complete"]
                     else f"Ask only for: {', '.join(st['missing_fields'] + st['issues'])}.")
@@ -430,7 +464,7 @@ class ToolRouter:
                              f"Incentive logged: Rs {incentive['amount_rs']}"]
         if st["risk_level"] in ("high", "emergency") and not (st["risk_level"] == "emergency" and self.alerted_emergency):
             self.store.add_alert(self.beneficiary, st["risk_level"],
-                                 "; ".join(f["message"] for f in st["risk_flags"]), self.asha_id)
+                                 "; ".join(f["message"] for f in st["risk_flags"]), self.asha_id, self.action_key(st["risk_level"]))
         self.store.log("visit_saved", visit_id=self.visit_id, beneficiary_id=self.beneficiary["id"],
                        risk=st["risk_level"], bundle_id=bundle["id"],
                        confirmation=confirmation_text[-80:], revision=confirmed_revision, ruleset_version=rules.RULESET_VERSION)
@@ -476,10 +510,11 @@ class ToolRouter:
     async def request_transport_by_tap(self, revision: str) -> dict[str, Any]:
         """Explicit offline review-screen action, bound to the saved revision."""
         async with self.call_lock:
-            if (not self.saved_visit or self.saved_visit.get("confirmed_via") != "screen tap (offline note)"
-                    or revision != self.revision_token()):
-                return {"ok": False, "error": "Review the exact saved offline record before authorizing transport."}
-            return await self._transport(authorized=True, via="offline screen")
+            with self.store.atomic():
+                if (not self.saved_visit or self.saved_visit.get("confirmed_via") != "screen tap (offline note)"
+                        or revision != self.revision_token()):
+                    return {"ok": False, "error": "Review the exact saved offline record before authorizing transport."}
+                return await self._transport(authorized=True, via="offline screen")
 
     async def _t_request_transport(self, reason: str) -> dict[str, Any]:
         authorized = (self.transport_revision == self.revision_token() and self.identity_input_complete
@@ -503,6 +538,7 @@ class ToolRouter:
         result = {"simulated": True, "status": "requested (mock)", "service_request": ref,
                   "dispatch_id": item["id"], "pickup": item["pickup"]}
         self.transport_results = result
+        self.transport_receipts[self.beneficiary["id"]] = dict(result)
         if self.saved_visit:
             self.saved_visit["actions"].append("Simulated 102 request (no ambulance dispatched)")
         self.store.log("transport_authorized", visit_id=self.visit_id, beneficiary_id=self.beneficiary["id"],
@@ -539,5 +575,6 @@ class ToolRouter:
             return {"ok": False, "error": "Verify the beneficiary first; urgent care must not wait."}
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
             return {"ok": False, "error": "Provide a short reason for human review."}
-        alert = self.store.add_alert(self.beneficiary, self.state()["risk_level"], reason, self.asha_id)
+        alert = self.store.add_alert(self.beneficiary, self.state()["risk_level"], reason, self.asha_id,
+                                     self.action_key("manual:" + reason.strip().casefold()))
         return {"ok": True, "alert_id": alert["id"]}

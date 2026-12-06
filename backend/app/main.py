@@ -25,6 +25,7 @@ from .offline import OfflineNotes
 from .store import GcpFhirStore, LocalFhirStore, Store
 from .tools import ToolRouter
 from . import sessions
+from .persistence import FirestoreRepository, PersistenceError, Conflict, CapacityExceeded, decode
 
 logging.basicConfig(level=logging.INFO)
 
@@ -33,12 +34,19 @@ store = Store(settings.data_dir, fhir_store)
 routers: dict[str, ToolRouter] = {}
 
 app = FastAPI(title="VaaniSeva", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
-registry = sessions.Sessions()
+repository = None
+if settings.state_backend not in {'memory', 'firestore'}:
+    raise RuntimeError('Unknown STATE_BACKEND')
+if settings.state_backend == 'firestore':
+    if settings.fhir_backend != 'local' or not settings.access_code:
+        raise RuntimeError('Durable demo requires scoped access codes and local FHIR')
+    repository = FirestoreRepository(settings.firestore_project, settings.firestore_database, settings.firestore_collection)
 
 
 class Workspace:
-    def __init__(self, scoped):
-        self.id = uuid.uuid4().hex if scoped else "local"
+    def __init__(self, scoped, workspace_id=None, record=None, durable=None):
+        self.id = (workspace_id or uuid.uuid4().hex) if scoped else "local"
+        self.auth = {}
         self.scoped = scoped
         self.root = settings.data_dir / "sessions" / self.id if scoped else settings.data_dir
         self.store = Store(self.root) if scoped else store
@@ -46,6 +54,33 @@ class Workspace:
         self.active_visits = set()
         self.resume_handles = {}
         self.offline = OfflineNotes(self.store, replace(settings, data_dir=self.root), self.router) if scoped else offline_notes
+        if durable is not None:
+            if not scoped:
+                raise PersistenceError("Durability requires authenticated workspace")
+            self.store.bind(durable, self.id, self.snapshot, self.restore)
+            if record is not None:
+                try:
+                    self.restore(decode(record.payload))
+                except (KeyError, TypeError, ValueError, HTTPException) as exc:
+                    raise PersistenceError("Invalid stored workspace schema") from exc
+                self.store.version = record.version
+                for note in self.offline.notes.values():
+                    if note["status"] == "processing":
+                        note.update(status="failed", error="Extraction interrupted; record a new note.")
+
+    def snapshot(self):
+        return {"auth": self.auth, "store": self.store.snapshot(),
+                "routers": {k: r.durable_state() for k, r in self.routers.items()}, "notes": self.offline.notes}
+
+    def restore(self, data):
+        self.auth = data["auth"]
+        self.store.restore(data["store"])
+        self.offline.notes = data["notes"]
+        for visit_id in set(self.routers) - set(data["routers"]):
+            del self.routers[visit_id]
+        for visit_id, state in data["routers"].items():
+            self.router(visit_id, state["asha_id"]).restore_durable(state)
+        self.resume_handles.clear()
 
     def router(self, visit_id, asha_id="asha-demo-01"):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", visit_id):
@@ -69,10 +104,12 @@ def get_router(visit_id, asha_id):
 offline_notes = OfflineNotes(store, settings, get_router)
 local_workspace = Workspace(False)
 current = ContextVar("workspace", default=local_workspace)
+registry = (sessions.DurableSessions(repository, lambda wid, row: Workspace(True, wid, row, repository))
+            if repository is not None else sessions.Sessions())
 
 
 def ws_local(scope):
-    return (settings.local_dev and not os.getenv("K_SERVICE") and not settings.access_code
+    return (repository is None and settings.local_dev and not os.getenv("K_SERVICE") and not settings.access_code
             and scope.client is not None and scope.client.host in {"127.0.0.1", "::1", "testclient"})
 
 
@@ -90,6 +127,11 @@ def error(message, code):
     return JSONResponse({"detail": message}, status_code=code, headers={"Cache-Control": "no-store"})
 
 
+@app.exception_handler(PersistenceError)
+async def persistence_error(request, exc):
+    return error(str(exc), 409 if isinstance(exc, Conflict) else 507 if isinstance(exc, CapacityExceeded) else 503)
+
+
 @app.middleware("http")
 async def access_gate(request: Request, call_next):
     path = request.url.path
@@ -103,7 +145,10 @@ async def access_gate(request: Request, call_next):
         request.state.role = "admin"
         return await call_next(request)
     registry.prune()
-    session = registry.get(request.cookies.get(sessions.COOKIE))
+    try:
+        session = registry.get(request.cookies.get(sessions.COOKIE))
+    except PersistenceError as exc:
+        return await persistence_error(request, exc)
     if not session:
         return error("session required", 401)
     claimed = request.headers.get("x-workspace") or request.query_params.get("workspace")
@@ -157,7 +202,7 @@ async def login(body: Login, request: Request):
     else:
         if len(registry.entries) >= sessions.MAX_SESSIONS:
             return error("demo capacity reached", 503)
-        token, session = registry.issue(Workspace(True), role)
+        token, session = registry.issue(Workspace(True, durable=repository), role)
     result = JSONResponse({"role": session.role, "workspace": session.workspace.id})
     result.set_cookie(sessions.COOKIE, token, httponly=True, secure=True, samesite="strict",
                       max_age=max(1, int(session.expires - time.monotonic())), path="/")
@@ -166,7 +211,7 @@ async def login(body: Login, request: Request):
 
 
 @app.get("/api/session")
-def session_info(request: Request):
+async def session_info(request: Request):
     return {"role": request.state.role, "workspace": current.get().id}
 
 
@@ -174,58 +219,63 @@ def session_info(request: Request):
 async def logout(request: Request):
     session = getattr(request.state, "session", None)
     if session:
-        session.revoked = True
+        registry.revoke(session)
     response = JSONResponse({"ok": True})
     response.delete_cookie(sessions.COOKIE, path="/", secure=True, httponly=True, samesite="strict")
     return response
 
 
 @app.get("/api/health")
-def health() -> dict[str, Any]:
-    return {"ok": True, "model": settings.model, "gemini_configured": bool(settings.api_key or settings.use_vertex)}
+async def health() -> dict[str, Any]:
+    return {"ok": True, "model": settings.model, "gemini_configured": bool(settings.api_key or settings.use_vertex),
+            "state_backend": settings.state_backend}
 
 
 @app.get("/api/beneficiaries")
-def beneficiaries() -> list[dict[str, Any]]:
+async def beneficiaries() -> list[dict[str, Any]]:
     return [{k: b.get(k) for k in ("id", "name", "mcp_card", "village", "type", "language")}
             for b in current.get().store.beneficiaries.values()]
 
 
 @app.get("/api/dashboard")
-def dashboard() -> dict[str, Any]:
-    return current.get().store.dashboard()
+async def dashboard() -> dict[str, Any]:
+    result = current.get().store.dashboard()
+    result["durable"] = bool(current.get().store.repository)
+    return result
 
 
 @app.get("/api/visits/{visit_id}")
-def visit_state(visit_id: str) -> dict[str, Any]:
+async def visit_state(visit_id: str) -> dict[str, Any]:
     if visit_id not in current.get().routers:
         raise HTTPException(404, "unknown visit")
     return current.get().routers[visit_id].state()
 
 
 @app.get("/api/fhir/{rtype}")
-def fhir_search(rtype: str, patient: str | None = None) -> list[dict[str, Any]]:
+async def fhir_search(rtype: str, patient: str | None = None) -> list[dict[str, Any]]:
     return current.get().store.fhir.search(rtype, patient)
 
 
 @app.get("/api/incentives")
-def incentives(visit: str | None = None) -> list[dict[str, Any]]:
+async def incentives(visit: str | None = None) -> list[dict[str, Any]]:
     return [i for i in current.get().store.incentives if visit is None or i["visit_id"] == visit]
 
 
 @app.get("/api/metrics")
-def metrics(limit: int = 200) -> list[dict[str, Any]]:
+async def metrics(limit: int = 200) -> list[dict[str, Any]]:
     """Per-turn latency metrics reported by browsers (also appended to metrics.jsonl)."""
     return list(current.get().store.turn_metrics)[-max(1, min(limit, 1000)):]
 
 
 @app.get("/api/audit")
-def audit(limit: int = 100) -> list[dict[str, Any]]:
+async def audit(limit: int = 100) -> list[dict[str, Any]]:
     return current.get().store.audit[-max(1, min(limit, 1000)):]
 
 
 @app.post("/api/demo/reset")
 async def reset() -> dict[str, bool]:
+    if current.get().store.repository:
+        raise HTTPException(409, "Durable workspace records are retained; sign out and create a new workspace")
     current.get().store.reset()
     current.get().routers.clear()
     current.get().resume_handles.clear()
@@ -234,8 +284,9 @@ async def reset() -> dict[str, bool]:
 
 
 @app.post("/api/alerts/{alert_id}/ack")
-def ack_alert(alert_id: str, by: str = "anm-demo-01") -> dict[str, Any]:
-    alert = current.get().store.ack_alert(alert_id, f"anm-{current.get().id}" if current.get().scoped else by)
+async def ack_alert(alert_id: str, by: str = "anm-demo-01") -> dict[str, Any]:
+    with current.get().store.atomic():
+        alert = current.get().store.ack_alert(alert_id, f"anm-{current.get().id}" if current.get().scoped else by)
     if not alert:
         raise HTTPException(404, "unknown alert")
     return alert
@@ -320,20 +371,22 @@ def eval_download(speaker: str) -> StreamingResponse:
 
 # ------------------------------------------------------------ offline voice notes (VS-16)
 @app.post("/api/offline/notes")
-async def offline_upload(request: Request, asha: str = "asha-demo-01", recorded_at: str | None = None) -> dict[str, Any]:
+async def offline_upload(request: Request, asha: str = "asha-demo-01", recorded_at: str | None = None, client_note_id: str | None = None) -> dict[str, Any]:
     if not (settings.api_key or settings.use_vertex):
         raise HTTPException(503, "Set GEMINI_API_KEY to process voice notes")
     body = await bounded_body(request, MAX_WAV_BYTES * 4)
     if len(body) > MAX_WAV_BYTES * 4 or body[:4] != b"RIFF" or body[8:12] != b"WAVE":
         raise HTTPException(400, "expected a WAV file under 20 MB")
     workspace = current.get()
-    if workspace.scoped and len(workspace.routers) >= sessions.MAX_VISITS:
+    if client_note_id is not None and not re.fullmatch(r"[a-f0-9-]{36}", client_note_id):
+        raise HTTPException(400, "invalid client note ID")
+    if workspace.scoped and len(workspace.routers) >= sessions.MAX_VISITS and client_note_id not in workspace.offline.notes:
         raise HTTPException(429, "workspace visit limit")
-    return await workspace.offline.ingest(body, f"asha-{workspace.id}" if workspace.scoped else asha, recorded_at)
+    return await workspace.offline.ingest(body, f"asha-{workspace.id}" if workspace.scoped else asha, recorded_at, client_note_id)
 
 
 @app.get("/api/offline/notes")
-def offline_list() -> list[dict[str, Any]]:
+async def offline_list() -> list[dict[str, Any]]:
     return current.get().offline.list()
 
 
@@ -386,7 +439,7 @@ async def sim_tool(call: SimCall) -> dict[str, Any]:
 @app.get("/api/events")
 async def events(request: Request) -> StreamingResponse:
     workspace = current.get()
-    session = registry.get(request.cookies.get(sessions.COOKIE))
+    session = getattr(request.state, "session", None)
     async def stream():
         q = workspace.store.subscribe()
         try:
@@ -411,7 +464,11 @@ async def live(ws: WebSocket, visit: str, asha: str = "asha-demo-01", resume: st
     await ws.accept()
     local = ws_local(ws)
     registry.prune()
-    session = registry.get(ws.cookies.get(sessions.COOKIE))
+    try:
+        session = registry.get(ws.cookies.get(sessions.COOKIE))
+    except PersistenceError:
+        await ws.close(code=1013)
+        return
     if not origin_ok(ws) or (not local and (not session or session.role not in {"asha", "admin"})):
         await ws.send_text(json.dumps({"type": "error", "message": "session required or role not authorized"}))
         await ws.close(code=4401)
@@ -451,6 +508,10 @@ async def live(ws: WebSocket, visit: str, asha: str = "asha-demo-01", resume: st
         finally:
             if bridge.resume_handle:
                 workspace.resume_handles[visit] = bridge.resume_handle
+    except PersistenceError:
+        workspace.resume_handles.pop(visit, None)
+        await ws.send_text(json.dumps({"type": "error", "message": "Workspace storage unavailable; reconnect and check the saved record."}))
+        await ws.close(code=1013)
     except asyncio.TimeoutError:
         await ws.close(code=4408)
     except WebSocketDisconnect:

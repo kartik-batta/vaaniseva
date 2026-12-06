@@ -35,10 +35,10 @@ export async function syncNotes() {
   try {
     for (const n of await tx('readonly', s => s.getAll(), workspace)) {
       if (getWorkspace() !== workspace) break
-      const qs = new URLSearchParams({ asha: n.ashaId, recorded_at: n.recordedAt })
+      const qs = new URLSearchParams({ asha: n.ashaId, recorded_at: n.recordedAt, client_note_id: n.id })
       try {
         const r = await fetch(`/api/offline/notes?${qs}`, { method: 'POST', body: n.blob, headers: { 'Content-Type': 'audio/wav', 'X-Workspace': workspace } })
-        if (r.ok) { await tx('readwrite', s => s.delete(n.id), workspace); sent++ } else failed++
+        if (r.ok && (await r.json()).status !== 'processing') { await tx('readwrite', s => s.delete(n.id), workspace); sent++ } else failed++
       } catch { failed++ }
     }
   } finally {

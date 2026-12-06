@@ -171,3 +171,7 @@ docs/          AGILE_PLAN.md: sprints, backlog, definition of done
 - RCH, U-WIN, Ni-kshay, 102 and SMS are mock adapters with realistic payloads. There is no ABDM certification yet.
 - Cost per turn uses Gemini usage metadata and list prices. Check them against your billing.
 - `gemini-4-live` is a preview model. Do not use it with real patient data.
+
+### Optional durable workspace storage
+
+`STATE_BACKEND=memory` remains the default. `STATE_BACKEND=firestore` enables versioned, synthetic-only authenticated workspace snapshots using ADC and an explicitly configured project/database/collection. Provision and validate separately before deployment. See [docs/PERSISTENCE.md](docs/PERSISTENCE.md) for failure handling, limitations, setup and rollback.

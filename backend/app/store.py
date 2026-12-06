@@ -10,6 +10,8 @@ import copy
 import json
 import re
 from collections import deque
+from contextlib import contextmanager
+from .persistence import PersistenceError, encode, decode
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -109,7 +111,68 @@ class Store:
         self.fhir = fhir_store or LocalFhirStore()
         self.lock = asyncio.Lock()
         self._subscribers: set[asyncio.Queue] = set()
+        self.repository = None
+        self.version = -1
+        self.unavailable = False
+        self._pending_events = None
         self.reset()
+
+    def snapshot(self):
+        return {k: getattr(self, k) for k in ("beneficiaries", "visits", "outbox", "alerts", "incentives", "audit")} | {
+            "fhir_resources": self.fhir.resources, "turn_metrics": list(self.turn_metrics)}
+
+    def restore(self, data):
+        for key in ("beneficiaries", "visits", "outbox", "alerts", "incentives", "audit"):
+            setattr(self, key, data[key])
+        self.fhir.resources = data["fhir_resources"]
+        self.turn_metrics = deque(data["turn_metrics"], maxlen=2000)
+
+    def bind(self, repository, workspace_id, snapshot, restore):
+        if type(self.fhir) is not LocalFhirStore:
+            raise PersistenceError("Atomic local snapshots cannot include external FHIR writes")
+        self.repository, self.workspace_id = repository, workspace_id
+        self.snapshot_workspace, self.restore_workspace = snapshot, restore
+
+    @contextmanager
+    def atomic(self):
+        """One complete local mutation plus FHIR/mock effects, acknowledged after CAS.
+
+        Durable operations must not await external I/O or suspend in this context.
+        The current local FHIR methods complete without suspension; cloud FHIR is refused.
+        """
+        if not self.repository:
+            yield
+            return
+        if self.unavailable:
+            raise PersistenceError("Workspace unavailable; reconnect before retrying")
+        if self._pending_events is not None:
+            raise PersistenceError("Nested durable operation not supported")
+        before = encode(self.snapshot_workspace())
+        self._pending_events = []
+        try:
+            yield
+        except BaseException:
+            self.restore_workspace(decode(before))
+            self._pending_events = None
+            raise
+        try:
+            after = encode(self.snapshot_workspace())
+            if after != before or self.version == -1:
+                record = self.repository.compare_and_swap(self.workspace_id, self.version, after)
+                self.version = record.version
+            else:
+                record = self.repository.load(self.workspace_id)
+                if not record or record.version != self.version:
+                    from .persistence import Conflict
+                    raise Conflict("Workspace changed; reopen before retrying")
+        except BaseException:
+            self.unavailable = True
+            self._pending_events = None
+            self.restore_workspace(decode(before))
+            raise
+        events, self._pending_events = self._pending_events, None
+        for kind, payload in events:
+            self.publish(kind, payload)
 
     # ----------------------------------------------------------------- state
     def reset(self) -> None:
@@ -148,6 +211,9 @@ class Store:
         self._subscribers.discard(q)
 
     def publish(self, kind: str, payload: dict[str, Any]) -> None:
+        if self._pending_events is not None:
+            self._pending_events.append((kind, copy.deepcopy(payload)))
+            return
         event = {"kind": kind, "at": now_iso(), **payload}
         for q in list(self._subscribers):
             try:
@@ -167,6 +233,8 @@ class Store:
         self.publish("metric", {"metric": metric})
 
     def _append_jsonl(self, name: str, obj: dict[str, Any]) -> None:
+        if self.repository:
+            return  # authoritative audit is in the atomic snapshot, not an ephemeral side file
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
             with open(self.data_dir / name, "a", encoding="utf-8") as fh:
@@ -206,9 +274,15 @@ class Store:
         self.outbox.append(item)
         return item
 
-    def add_alert(self, beneficiary: dict[str, Any], severity: str, reason: str, asha_id: str) -> dict[str, Any]:
+    def add_alert(self, beneficiary: dict[str, Any], severity: str, reason: str, asha_id: str, key: str | None = None) -> dict[str, Any]:
+        if key:
+            existing = next((a for a in self.alerts if a.get("idempotency_key") == key), None)
+            if existing:
+                return existing
         item = {"id": new_id(), "beneficiary_id": beneficiary["id"], "name": beneficiary["name"],
                 "severity": severity, "reason": reason, "asha_id": asha_id, "at": now_iso(), "status": "open"}
+        if key:
+            item["idempotency_key"] = key
         self.alerts.append(item)
         self.publish("alert", {"alert": item})
         return item
@@ -216,6 +290,8 @@ class Store:
     def ack_alert(self, alert_id: str, by: str) -> dict[str, Any] | None:
         for a in self.alerts:
             if a["id"] == alert_id:
+                if a["status"] == "acknowledged":
+                    return a
                 a.update(status="acknowledged", acked_by=by, acked_at=now_iso())
                 self.log("alert_acknowledged", alert_id=alert_id, by=by)
                 self.publish("alert", {"alert": a})
