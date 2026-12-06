@@ -31,6 +31,7 @@ import soundfile as sf
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parent / "backend"))
 from app.security import redact  # noqa: E402
+from evidence import provenance
 
 SR = 16000
 
@@ -127,7 +128,7 @@ async def scenario_meters(p: Any, server: str, audio_dir: Path, _noise: Path) ->
     async with httpx.AsyncClient() as c:
         logged = [m for m in (await c.get(f"{server}/api/metrics")).json()[before:] if m.get("ttfa_ms") is not None]
     cost = float(re.sub(r"[^\d.]", "", values["Cost this visit"]) or 0)
-    ok = identified and filled and bool(logged) and not errors
+    ok = identified and filled and bool(logged) and cost > 0 and not errors
     return {"ok": ok, "identified": identified, "meters": values, "cost_rs": cost, "cost_shown": cost > 0,
             "metrics_logged": len(logged), "page_errors": errors[:3],
             "why": "" if ok else f"identified={identified} meters_filled={filled} logged={len(logged)} errors={errors[:1]}"}
@@ -189,7 +190,7 @@ async def main() -> int:
             print(f"      metrics: {redact(json.dumps({k: v for k, v in res.items() if k not in ('ok', 'why')}, ensure_ascii=False))[:400]}")
     out = HERE / "results"
     out.mkdir(exist_ok=True)
-    (out / "results_browser.json").write_text(json.dumps({"browser": results}, indent=2, ensure_ascii=False))
+    (out / "results_browser.json").write_text(json.dumps({"provenance": provenance(), "browser": results}, indent=2, ensure_ascii=False))
     return 0 if all(r["ok"] for r in results.values()) else 1
 
 
