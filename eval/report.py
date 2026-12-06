@@ -29,7 +29,9 @@ def render(results: Path = RESULTS) -> str:
         out.append("")
     evals = sorted(results.glob("results_ci-*.json"))
     if evals:
-        out += ["## Task benchmark (CI audio is synthetic TTS: a functional check, not a benchmark claim)", "",
+        out += ["## Task benchmark", "",
+                "Runs labelled `ci-human-*` use the team's own recordings (eval/audio_human); all other spoken runs use "
+                "synthetic TTS and are functional checks, not benchmark claims.", "",
                 "| Run | Passed | Success (95% CI) | First audio p50 / p90 | Safety violations |",
                 "| --- | --- | --- | --- | --- |"]
         failures = []

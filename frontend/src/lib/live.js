@@ -1,3 +1,5 @@
+import { getCode } from './access.js'
+
 // Browser side of the voice loop: mic capture, playback, client VAD, latency metrics and reconnect.
 
 const int16ToFloat32 = (buf) => {
@@ -61,6 +63,7 @@ export class LiveSession {
     const resume = sessionStorage.getItem(this.resumeKey)
     const qs = new URLSearchParams({ visit: this.visitId, asha: this.ashaId, lang: this.lang })
     if (resume) qs.set('resume', resume)
+    if (getCode()) qs.set('code', getCode())
     this.onStatus(this.retries ? 'reconnecting' : 'connecting')
     const ws = new WebSocket(`${proto}://${location.host}/ws/live?${qs}`)
     ws.binaryType = 'arraybuffer'

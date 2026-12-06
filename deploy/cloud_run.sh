@@ -4,6 +4,9 @@
 #   GEMINI_API_KEY=... ./deploy/cloud_run.sh                 # private service (you sign in to reach it)
 #   ALLOW_PUBLIC=true ./deploy/cloud_run.sh                  # public demo URL for judges (synthetic data only)
 #   CREATE_FHIR_STORE=true ./deploy/cloud_run.sh             # also write visits to a Cloud Healthcare API FHIR store
+#   DEPLOY_ONLY=true ./deploy/cloud_run.sh                   # CI: skip one-time setup (done by setup_github_deploy.sh)
+#
+# If the secret vaaniseva-access-code exists, the app requires that code (APP_ACCESS_CODE).
 #
 # Needs: gcloud signed in (gcloud auth login), a project with billing, run from the repo root.
 set -euo pipefail
@@ -15,6 +18,9 @@ SECRET="${SECRET:-gemini-api-key}"
 MODEL="${GEMINI_LIVE_MODEL:-gemini-3.8-live}"
 ALLOW_PUBLIC="${ALLOW_PUBLIC:-false}"
 CREATE_FHIR_STORE="${CREATE_FHIR_STORE:-false}"
+DEPLOY_ONLY="${DEPLOY_ONLY:-false}"
+ACCESS_SECRET="${ACCESS_SECRET:-vaaniseva-access-code}"
+USE_ACCESS_CODE="${USE_ACCESS_CODE:-true}"
 HEALTHCARE_LOCATION="${HEALTHCARE_LOCATION:-$REGION}"   # check Cloud Healthcare API region availability
 DATASET="${DATASET:-vaaniseva}"
 FHIR_STORE="${FHIR_STORE:-vaaniseva-fhir}"
@@ -23,6 +29,11 @@ FHIR_STORE="${FHIR_STORE:-vaaniseva-fhir}"
 [[ -f Dockerfile ]] || { echo "Run from the repository root"; exit 1; }
 
 echo "Project $PROJECT · region $REGION · service $SERVICE · model $MODEL"
+secrets="GEMINI_API_KEY=$SECRET:latest"
+[[ "$USE_ACCESS_CODE" == "true" ]] && secrets+=",APP_ACCESS_CODE=$ACCESS_SECRET:latest"
+env_vars="GEMINI_LIVE_MODEL=$MODEL,APP_TIMEZONE=Asia/Kolkata,AGENT_LANGUAGE=hi-IN,FHIR_BACKEND=local"
+
+if [[ "$DEPLOY_ONLY" != "true" ]]; then
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
 RUNTIME_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 
@@ -42,8 +53,14 @@ elif [[ -n "${GEMINI_API_KEY:-}" ]]; then
 fi
 gcloud secrets add-iam-policy-binding "$SECRET" --project "$PROJECT" \
   --member="serviceAccount:$RUNTIME_SA" --role=roles/secretmanager.secretAccessor >/dev/null
-
-env_vars="GEMINI_LIVE_MODEL=$MODEL,APP_TIMEZONE=Asia/Kolkata,AGENT_LANGUAGE=hi-IN,FHIR_BACKEND=local"
+if [[ "$USE_ACCESS_CODE" == "true" ]] && ! gcloud secrets describe "$ACCESS_SECRET" --project "$PROJECT" >/dev/null 2>&1; then
+  code="$(python3 -c 'import secrets; print(secrets.token_urlsafe(9))')"
+  printf '%s' "$code" | gcloud secrets create "$ACCESS_SECRET" --project "$PROJECT" \
+    --replication-policy=user-managed --locations="$REGION" --data-file=-
+  echo "Access code for the team (shown once; also in Secret Manager as $ACCESS_SECRET): $code"
+fi
+[[ "$USE_ACCESS_CODE" == "true" ]] && gcloud secrets add-iam-policy-binding "$ACCESS_SECRET" --project "$PROJECT" \
+  --member="serviceAccount:$RUNTIME_SA" --role=roles/secretmanager.secretAccessor >/dev/null
 if [[ "$CREATE_FHIR_STORE" == "true" ]]; then
   gcloud healthcare datasets describe "$DATASET" --location="$HEALTHCARE_LOCATION" --project "$PROJECT" >/dev/null 2>&1 \
     || gcloud healthcare datasets create "$DATASET" --location="$HEALTHCARE_LOCATION" --project "$PROJECT"
@@ -57,6 +74,7 @@ if [[ "$CREATE_FHIR_STORE" == "true" ]]; then
   env_vars="GEMINI_LIVE_MODEL=$MODEL,APP_TIMEZONE=Asia/Kolkata,AGENT_LANGUAGE=hi-IN,FHIR_BACKEND=gcp"
   env_vars+=",FHIR_STORE_PATH=projects/$PROJECT/locations/$HEALTHCARE_LOCATION/datasets/$DATASET/fhirStores/$FHIR_STORE"
 fi
+fi  # end of one-time setup
 
 auth_flag="--no-allow-unauthenticated"
 [[ "$ALLOW_PUBLIC" == "true" ]] && auth_flag="--allow-unauthenticated"
@@ -64,7 +82,7 @@ auth_flag="--no-allow-unauthenticated"
 # One instance: the prototype keeps dashboard state in memory. WebSockets need session affinity
 # and a long request timeout (Live sessions run up to ~15 minutes).
 gcloud run deploy "$SERVICE" --source . --project "$PROJECT" --region "$REGION" \
-  --set-secrets "GEMINI_API_KEY=$SECRET:latest" --set-env-vars "$env_vars" \
+  --set-secrets "$secrets" --set-env-vars "$env_vars" \
   --min-instances 1 --max-instances 1 --concurrency 50 --cpu 1 --memory 1Gi \
   --session-affinity --timeout 3600 --no-cpu-throttling "$auth_flag"
 

@@ -27,6 +27,7 @@ on:
     paths:
       - "backend/app/**"
       - "eval/**"
+      - "frontend/src/**"
       - ".github/workflows/live-integration.yml"
 
 permissions:
@@ -149,6 +150,17 @@ jobs:
       - name: Browser end-to-end (fake microphone, real voice console)
         if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'browser') }}
         run: python eval/browser_e2e.py --audio-dir eval/audio_tts --noise eval/noise/synthetic_courtyard.wav
+
+      - name: Human recordings benchmark (eval/audio_human/<speaker>)
+        if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'audio') && hashFiles('eval/audio_human/**/*.wav') != '' }}
+        run: |
+          for dir in eval/audio_human/*/; do
+            spk=$(basename "$dir")
+            if ! printf '%s' "$spk" | grep -Eq '^[a-z0-9][a-z0-9-]{0,63}$'; then echo "skipping folder with unexpected name"; continue; fi
+            python eval/make_noisy_set.py --audio-dir "$dir" --noise eval/noise/synthetic_courtyard.wav --snr 10
+            python eval/run_eval.py --mode audio --audio-dir "$dir" --label "ci-human-$spk-clean" || true
+            python eval/run_eval.py --mode audio --snr 10 --audio-dir "$dir" --label "ci-human-$spk-snr10" || true
+          done
 
       - name: Stop server
         if: always()

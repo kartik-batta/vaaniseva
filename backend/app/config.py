@@ -39,6 +39,7 @@ class Settings:
     api_key: str | None = field(default_factory=lambda: os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
     use_vertex: bool = field(default_factory=lambda: _bool("GOOGLE_GENAI_USE_VERTEXAI"))
     model: str = field(default_factory=lambda: os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live"))
+    access_code: str = field(default_factory=lambda: os.getenv("APP_ACCESS_CODE", ""))
     offline_model: str = field(default_factory=lambda: os.getenv("OFFLINE_MODEL", "gemini-flash-latest"))
     voice: str = field(default_factory=lambda: os.getenv("GEMINI_VOICE", "Kore"))
     language_code: str = field(default_factory=lambda: os.getenv("AGENT_LANGUAGE", "hi-IN"))

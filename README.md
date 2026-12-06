@@ -99,6 +99,7 @@ Results go to `eval/results/smoke_<time>.json`. Put the first working model in `
 | `TRANSCRIPTION_CUSTOM_VOCAB` | `true` | Health terms and names for input transcription |
 | `FHIR_BACKEND` | `local` | `gcp` plus `FHIR_STORE_PATH` for Cloud Healthcare API |
 | `OFFLINE_MODEL` | `gemini-flash-latest` | Non-live model that extracts fields from offline voice notes |
+| `APP_ACCESS_CODE` | empty | When set, every API call and the live WebSocket need this code; the app asks for it once |
 | `AGENT_LANGUAGE` | `hi-IN` | Default conversation language; the console can switch to `ta-IN` or `en-IN` per visit |
 
 If the model rejects an optional feature (custom vocabulary, compression, thinking), the bridge retries once with a minimal config.
@@ -127,6 +128,10 @@ The runner reports task success with a 95% Wilson interval and p50 first-audio t
 
 ## Deploy (Cloud Run)
 
+**No local setup:** follow [docs/DEPLOY.md](docs/DEPLOY.md). It covers a one-time script in Google Cloud Shell, then a **Deploy to Cloud Run** button in GitHub Actions with keyless auth, plus an access code that protects the URL. The same guide explains how to record the human-voice benchmark in the deployed app.
+
+From a machine with `gcloud`:
+
 ```bash
 gcloud auth login && gcloud config set project <your-project>
 GEMINI_API_KEY=... ./deploy/cloud_run.sh               # private service
@@ -147,7 +152,7 @@ It runs a single instance, because the prototype keeps dashboard state in memory
 
 ```
 backend/app/   main.py (API, WebSocket), live_bridge.py, tools.py, rules.py, fhir.py, store.py, offline.py, prompt.py, config.py
-deploy/        cloud_run.sh (one-command deploy)
+deploy/        cloud_run.sh (deploy), setup_github_deploy.sh (one-time Cloud Shell setup for the GitHub deploy)
 backend/scripts/ live_smoke.py (Gemini Live spike)
 backend/tests/ pytest suite (52 tests)
 scripts/       secret_guard.py (find/redact secrets; used by CI)

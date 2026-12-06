@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import re
@@ -8,7 +9,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -28,6 +29,23 @@ routers: dict[str, ToolRouter] = {}
 
 app = FastAPI(title="VaaniSeva", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+OPEN_PATHS = {"/api/health"}
+
+
+def access_ok(code: str | None) -> bool:
+    """True when no access code is configured, or the given code matches it (constant-time)."""
+    return not settings.access_code or hmac.compare_digest((code or "").encode(), settings.access_code.encode())
+
+
+@app.middleware("http")
+async def access_gate(request, call_next):
+    """With APP_ACCESS_CODE set, every API call needs it (header X-Access-Code, or ?code= for EventSource)."""
+    path = request.url.path
+    if path.startswith("/api/") and path not in OPEN_PATHS:
+        if not access_ok(request.headers.get("x-access-code") or request.query_params.get("code")):
+            return JSONResponse({"detail": "access code required"}, status_code=401)
+    return await call_next(request)
 
 
 def get_router(visit_id: str, asha_id: str) -> ToolRouter:
@@ -109,34 +127,61 @@ def _eval_tasks() -> list[dict[str, Any]]:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
 
 
+def _speaker_dir(speaker: str) -> Any:
+    if not SAFE_ID.match(speaker.lower()):
+        raise HTTPException(400, "speaker must be letters, digits and dashes")
+    return settings.eval_dir / "audio_human" / speaker.lower()
+
+
 @app.get("/api/eval/tasks")
-def eval_tasks() -> list[dict[str, Any]]:
+def eval_tasks(speaker: str = "spk-01") -> list[dict[str, Any]]:
+    root = _speaker_dir(speaker)
     out = []
     for t in _eval_tasks():
-        folder = settings.eval_dir / "audio" / t["id"]
-        recorded = [(folder / f"{i}.wav").is_file() for i in range(len(t["turns"]))]
+        recorded = [(root / t["id"] / f"{i}.wav").is_file() for i in range(len(t["turns"]))]
         out.append({"id": t["id"], "language": t.get("language"), "turns": t["turns"], "recorded": recorded})
     return out
 
 
 @app.post("/api/eval/audio/{task_id}/{turn}")
-async def eval_upload(task_id: str, turn: int, request: Request, speaker: str = "anon") -> dict[str, Any]:
+async def eval_upload(task_id: str, turn: int, request: Request, speaker: str = "anon",
+                      consent: bool = False) -> dict[str, Any]:
     task = next((t for t in _eval_tasks() if t["id"] == task_id), None)
     if not SAFE_ID.match(task_id) or task is None:
         raise HTTPException(404, "unknown task")
     if not 0 <= turn < len(task["turns"]):
         raise HTTPException(400, "turn out of range")
-    if not SAFE_ID.match(speaker.lower()):
-        raise HTTPException(400, "speaker must be letters, digits and dashes")
+    if not consent:
+        raise HTTPException(400, "the speaker's consent is required")
+    folder = _speaker_dir(speaker) / task_id
     body = await request.body()
     if len(body) > MAX_WAV_BYTES or body[:4] != b"RIFF" or body[8:12] != b"WAVE":
         raise HTTPException(400, "expected a WAV file under 5 MB")
-    folder = settings.eval_dir / "audio" / task_id
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{turn}.wav").write_bytes(body)
-    (folder / f"{turn}.json").write_text(json.dumps({"speaker": speaker.lower(), "source": "human",
+    (folder / f"{turn}.json").write_text(json.dumps({"speaker": speaker.lower(), "source": "human", "consent": True,
                                                      "text": task["turns"][turn]}, ensure_ascii=False))
-    return {"ok": True, "path": f"eval/audio/{task_id}/{turn}.wav", "bytes": len(body)}
+    return {"ok": True, "path": f"eval/audio_human/{speaker.lower()}/{task_id}/{turn}.wav", "bytes": len(body)}
+
+
+@app.get("/api/eval/recordings.zip")
+def eval_download(speaker: str) -> StreamingResponse:
+    """One speaker's recordings as a zip whose top folder is the speaker ID, ready to upload to
+    eval/audio_human/ in the repo."""
+    import io
+    import zipfile
+
+    root = _speaker_dir(speaker)
+    files = sorted(p for p in root.rglob("*") if p.is_file()) if root.exists() else []
+    if not files:
+        raise HTTPException(404, "no recordings for this speaker yet")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in files:
+            z.write(p, f"{root.name}/{p.relative_to(root)}")
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/zip",
+                             headers={"Content-Disposition": f'attachment; filename="{root.name}.zip"'})
 
 
 # ------------------------------------------------------------ offline voice notes (VS-16)
@@ -211,8 +256,12 @@ async def events() -> StreamingResponse:
 
 @app.websocket("/ws/live")
 async def live(ws: WebSocket, visit: str, asha: str = "asha-demo-01", resume: str | None = None,
-               lang: str | None = None) -> None:
+               lang: str | None = None, code: str | None = None) -> None:
     await ws.accept()
+    if not access_ok(code):
+        await ws.send_text(json.dumps({"type": "error", "message": "access code required"}))
+        await ws.close(code=4401)
+        return
     if not (settings.api_key or settings.use_vertex):
         await ws.send_text(json.dumps({"type": "error", "message": "Set GEMINI_API_KEY (or Vertex AI env vars)."}))
         await ws.close()
