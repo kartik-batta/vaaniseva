@@ -279,6 +279,7 @@ class ToolRouter:
             "confirmation_state": "committed" if self.saved_visit else self.confirmation.phase,
             "saved": self.saved_visit is not None,
             "confirmed_via": (self.saved_visit or {}).get("confirmed_via"),
+            "confirmed_revision": (self.saved_visit or {}).get("confirmed_revision"),
             "bundle_id": (self.saved_visit or {}).get("bundle_id"),
             "incentive": (self.saved_visit or {}).get("incentive"),
             **assessed,

@@ -62,6 +62,10 @@ def render(results: Path = RESULTS) -> str:
             details = {k: v for k, v in r.items() if k not in ("ok", "why")}
             out.append(f"| {name} | {'pass' if r['ok'] else 'FAIL'} | {r.get('why') or json.dumps(details, ensure_ascii=False)} |")
         out.append("")
+    gate = results / "release_gate.json"
+    if gate.is_file():
+        from release_gate import render as render_gate
+        out += [render_gate(json.loads(gate.read_text())), ""]
     if len(out) == 2:
         out.append("No results were produced.")
     return "\n".join(out)

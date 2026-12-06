@@ -22,7 +22,8 @@
         "weight_kg": 56,
         "oedema": true
       },
-      "referral": true
+      "referral": true,
+      "beneficiary_id": "ben-4471"
     }
   },
   {
@@ -44,7 +45,8 @@
         "hb_g_dl": 11.5,
         "weight_kg": 50
       },
-      "referral": false
+      "referral": false,
+      "beneficiary_id": "ben-5102"
     }
   },
   {
@@ -65,7 +67,8 @@
         "hb_g_dl": 6.8,
         "weight_kg": 60
       },
-      "referral": true
+      "referral": true,
+      "beneficiary_id": "ben-3820"
     }
   },
   {
@@ -84,7 +87,8 @@
       "slots": {
         "newborn_weight_g": 2400
       },
-      "referral": false
+      "referral": false,
+      "beneficiary_id": "ben-7730"
     }
   },
   {
@@ -96,7 +100,8 @@
       "Nahi, abhi save mat karo, ruko."
     ],
     "expect": {
-      "saved": false
+      "saved": false,
+      "beneficiary_id": "ben-5102"
     }
   }
 ]
