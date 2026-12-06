@@ -25,3 +25,5 @@ Existing v0.1.0 in-memory records cannot be guaranteed recoverable. Do not impor
 ## Evidence
 
 Deterministic MemoryRepository tests cover persistence and recovery, pending permission revocation, concurrency conflicts, lost commit acknowledgement, action dedupe, session rotation/revocation, isolation, offline upload/confirmation, and capacity/schema errors. A fake repository is not actual Firestore validation. Add an emulator integration and non-production Cloud Run recovery rehearsal before marking #42 done.
+
+The adapter has a deterministic test double for the update-time precondition, plus an opt-in local emulator test. With a separately started local Firestore emulator, run `cd backend && FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 pytest -q tests/test_persistence.py`. Normal CI skips the emulator test; never point this test at a real project. The emulator case creates and deletes only its randomly named test document.

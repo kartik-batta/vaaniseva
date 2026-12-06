@@ -86,10 +86,17 @@ async def test_restart_revokes_pending_confirmation(repo):
 async def test_stale_writer_cannot_overwrite_or_duplicate(repo):
     ws = create(repo)
     a = await fill(ws)
+    await complete_readback(a)
     b = reopen(repo, ws).router("visit-a")
-    await complete_readback(b)
+    # Both processes observed a read-back at the same repository version.
+    # Construct the second process-local read-back evidence without a new audit write.
+    b.confirmation.begin(b.revision_token(), b.beneficiary, b.visit_type, b.draft)
+    b.on_agent_text(b.confirmation.expected)
+    b.on_agent_audio()
+    b.on_turn_complete()
     b.on_user_text("confirm save")
-    assert (await save(a))["ok"]
+    a.on_user_text("confirm save")
+    assert (await a.call("save_visit", {"confirmed": True}))["ok"]
     q = b.store.subscribe()
     with pytest.raises(Conflict):
         await b.call("save_visit", {"confirmed": True})
@@ -238,3 +245,63 @@ def test_capacity_and_schema_fail_closed(repo, monkeypatch):
     assert repo.load(ws.id) == old and not ws.store.audit
     with pytest.raises(PersistenceError):
         decode(b'{"schema":999,"state":{}}')
+
+
+def test_firestore_adapter_uses_update_time_precondition():
+    from google.api_core.exceptions import FailedPrecondition
+    from app.persistence import FirestoreRepository
+
+    class Snapshot:
+        def __init__(self, data, stamp):
+            self.data, self.update_time = data, stamp
+            self.exists = data is not None
+        def to_dict(self):
+            return self.data
+
+    class Document:
+        data = None
+        stamp = 0
+        race = False
+        def get(self, **kwargs):
+            return Snapshot(self.data, self.stamp)
+        def create(self, data, **kwargs):
+            self.data, self.stamp = data, self.stamp + 1
+        def update(self, data, option, **kwargs):
+            if self.race:
+                self.stamp += 1
+                self.race = False
+            if option != self.stamp:
+                raise FailedPrecondition("stale")
+            self.data, self.stamp = data, self.stamp + 1
+
+    doc = Document()
+    client = SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda wid: doc),
+                             write_option=lambda last_update_time: last_update_time)
+    repository = FirestoreRepository("fixture-project", client=client)
+    wid = "a" * 32
+    assert repository.load(wid) is None
+    assert repository.compare_and_swap(wid, -1, b"initial").version == 0
+    assert repository.compare_and_swap(wid, 0, b"updated").version == 1
+    doc.race = True
+    with pytest.raises(Conflict):
+        repository.compare_and_swap(wid, 1, b"stale")
+    assert repository.load(wid).payload == b"updated"
+
+
+def test_firestore_emulator_optional():
+    import os
+    import uuid
+    if not os.environ.get("FIRESTORE_EMULATOR_HOST"):
+        pytest.skip("optional local Firestore emulator not configured")
+    from app.persistence import FirestoreRepository
+    repo = FirestoreRepository("vaaniseva-emulator-test", collection="vs30_emulator")
+    wid = uuid.uuid4().hex
+    try:
+        assert repo.load(wid) is None
+        one = repo.compare_and_swap(wid, -1, encode({"test": 1}))
+        two = repo.compare_and_swap(wid, one.version, encode({"test": 2}))
+        assert repo.load(wid) == two
+        with pytest.raises(Conflict):
+            repo.compare_and_swap(wid, one.version, encode({"test": 3}))
+    finally:
+        repo.ref(wid).delete()
