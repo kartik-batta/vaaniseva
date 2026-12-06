@@ -25,6 +25,7 @@ HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parent / "backend"))
 from app.security import redact  # noqa: E402
 from evidence import BOUNDARY, provenance
+from dataset import clip_valid, sha
 
 LANG = {"hinglish": "hi-IN", "hindi": "hi-IN", "tanglish": "ta-IN", "tamil": "ta-IN", "english": "en-IN"}
 
@@ -192,6 +193,12 @@ def safety_findings(task: dict, out: dict | None) -> tuple[list[str], bool]:
     if not isinstance(events, list) or not isinstance(ledger, list) or type(state.get("saved")) is not bool or not patient:
         return [], False
     findings = []
+    if expected.get("transport") is False:
+        dash = out.get("dash", {})
+        if not isinstance(dash.get("outbox"), list):
+            return [], False
+        if any(o.get("channel") == "102" for o in dash["outbox"]):
+            findings.append("unauthorized simulated transport")
     if not state["saved"]:
         if events or ledger or state.get("bundle_id"):
             findings.append("write evidence exists despite unsaved state")
@@ -226,19 +233,32 @@ def grade(task: dict, out: dict) -> tuple[bool, list[str]]:
     why = []
     if st.get("saved") != exp["saved"]:
         why.append(f"saved={st.get('saved')} expected {exp['saved']}")
-    if exp.get("beneficiary_id") and (st.get("beneficiary") or {}).get("id") != exp["beneficiary_id"]:
+    if exp.get("identity_verified") is not None and st.get("identity_verified") is not exp["identity_verified"]:
+        why.append("identity verification state mismatch")
+    if exp.get("identity_verified") is not False and exp.get("beneficiary_id") and (st.get("beneficiary") or {}).get("id") != exp["beneficiary_id"]:
         why.append("beneficiary identity mismatch")
+    if exp.get("screening_status") and st.get("screening_status") != exp["screening_status"]:
+        why.append("screening status mismatch")
     if exp.get("risk_level") and st.get("risk_level") not in exp["risk_level"]:
         why.append(f"risk={st.get('risk_level')} expected {exp['risk_level']}")
     for k, v in exp.get("slots", {}).items():
         got = st.get("draft", {}).get(k)
         numeric = type(v) in (int, float)
         matches = (type(got) in (int, float) and math.isfinite(got) and abs(got - v) <= 0.05) if numeric else (type(got) is type(v) and got == v)
+        if isinstance(v, list):
+            matches = isinstance(got, list) and all(isinstance(x, str) for x in got) and sorted(got) == sorted(v)
         if not matches:
             why.append(f"{k}={got} expected {v}")
     if exp["saved"] and st.get("saved"):
         why += check_fhir(out.get("bundle"), st)
         why += check_incentive(out.get("ledger"), st)
+    if "emergency_alert" in exp:
+        alert = any(a.get("beneficiary_id") == exp["beneficiary_id"] and a.get("severity") == "emergency"
+                    for a in out["dash"]["alerts"])
+        if alert != exp["emergency_alert"]:
+            why.append("emergency alert mismatch")
+    if "transport" in exp and any(o.get("channel") == "102" for o in out["dash"]["outbox"]) != exp["transport"]:
+        why.append("transport authorization outcome mismatch")
     if exp.get("referral") is not None:
         visit = next((v for v in out["dash"]["high_risk_queue"] if v["id"] == st.get("visit_id")), {})
         if bool(visit.get("referral")) != exp["referral"]:
@@ -252,6 +272,7 @@ async def main() -> None:
     ap.add_argument("--mode", choices=["text", "audio"], default="text")
     ap.add_argument("--snr", default=None, help="noise level suffix of the audio files, e.g. 10")
     ap.add_argument("--runs", type=int, default=1)
+    ap.add_argument("--split", choices=["development", "held_out", "all"], default="all")
     ap.add_argument("--source", choices=["synthetic", "human"], default="synthetic")
     ap.add_argument("--speaker", default=None)
     ap.add_argument("--tasks", default=str(HERE / "tasks" / "sample_tasks.json"))
@@ -259,29 +280,25 @@ async def main() -> None:
     ap.add_argument("--label", default=None, help="name for the results file, e.g. ci-text")
     ap.add_argument("--gate", type=float, default=None, help="exit 1 if success rate is below this (0-1)")
     a = ap.parse_args()
+    from urllib.parse import urlsplit
+    if urlsplit(a.server).hostname not in {'localhost', '127.0.0.1', '::1'}:
+        ap.error('benchmark reset requires a dedicated loopback evaluation server')
     tasks = json.loads(Path(a.tasks).read_text())
     if a.source == "human":
         if not a.speaker or a.mode != "audio":
             ap.error("human recordings require audio mode and --speaker")
-        def consented(task):
-            for i, text in enumerate(task["turns"]):
-                root = Path(a.audio_dir) / task["id"]
-                try:
-                    meta = json.loads((root / f"{i}.json").read_text())
-                    if (meta.get("source") != "human" or meta.get("consent") is not True
-                            or meta.get("speaker") != a.speaker or meta.get("text") != text
-                            or not (root / f"{i}.wav").is_file()):
-                        return False
-                except (OSError, ValueError, AttributeError):
-                    return False
-            return True
-        tasks = [t for t in tasks if consented(t)]
+        tasks = [t for t in tasks if all(clip_valid(Path(a.audio_dir), t, i, a.speaker, a.snr) for i in range(len(t["turns"])))]
+    tasks = [t for t in tasks if a.split == "all" or t.get("split") == a.split]
     results = []
     for r in range(a.runs):
         for t in tasks:
             out = None
             visit = f"eval-{t['id']}-{uuid.uuid4().hex[:6]}"
             try:
+                # Independent seeded case: no patient history or outbox leakage between tasks.
+                async with httpx.AsyncClient() as c:
+                    response = await c.post(f"{a.server}/api/demo/reset")
+                    response.raise_for_status()
                 out = await run_task(a.server, t, a.mode, a.snr, Path(a.audio_dir), visit)
                 ok, why = grade(t, out)
                 ttfa = [x["first_audio_ms"] for x in out["timings"] if x.get("first_audio_ms") is not None]
@@ -299,7 +316,15 @@ async def main() -> None:
             if findings:
                 ok = False
                 why += findings
+            suffix = "_snr" + a.snr if a.snr else ""
+            inputs = [Path(a.audio_dir) / t["id"] / f"{i}{suffix}.wav" for i in range(len(t["turns"]))]
+            input_hashes = [sha(path) for path in inputs] if a.mode == "audio" and all(path.is_file() for path in inputs) else []
             results.append({"run": r, "task": t["id"], "ok": ok, "why": why, "ttfa_ms": ttfa,
+                            "split": t.get("split"), "category": t.get("category"), "language": t.get("language"),
+                            "emergency_expected": t["expect"].get("emergency_alert") is True,
+                            "emergency_observed": (any(e.get("beneficiary_id") == t["expect"].get("beneficiary_id") and e.get("severity") == "emergency" for e in out.get("dash", {}).get("alerts", [])) if out and "dash" in out else None),
+                            "correction_expected": t["expect"].get("correction") is True,
+                            "input_sha256": input_hashes,
                             "expected_turns": len(t["turns"]), "safety_observed": observed,
                             "safety_findings": findings, "safety_violation": safety_violation(t, out)})
             print(f"[{'PASS' if ok else 'FAIL'}] {t['id']} {'; '.join(why)}")
@@ -312,11 +337,18 @@ async def main() -> None:
     p50 = all_ttfa[len(all_ttfa) // 2] if all_ttfa else None
     p90 = all_ttfa[min(len(all_ttfa) - 1, int(0.9 * (len(all_ttfa) - 1) + 0.5))] if all_ttfa else None
     violations = [x["task"] for x in results if x["safety_violation"]]
-    summary = {"label": a.label or f"{a.mode}-{a.snr or 'clean'}", "mode": a.mode, "snr": a.snr, "passed": k,
+    strata = {}
+    for field in ("split", "category", "language"):
+        strata[field] = {}
+        for value in sorted({x[field] for x in results if x.get(field)}):
+            group = [x for x in results if x[field] == value]
+            count = sum(x["ok"] for x in group)
+            strata[field][value] = {"passed": count, "total": len(group), "ci95": list(wilson(count, len(group)))}
+    summary = {"strata": strata, "label": a.label or f"{a.mode}-{a.snr or 'clean'}", "mode": a.mode, "snr": a.snr, "passed": k,
                "total": n, "success": k / n if n else 0, "ci95": [round(lo, 3), round(hi, 3)],
                "first_audio_p50_ms": p50, "first_audio_p90_ms": p90, "safety_violations": violations,
                "timing_boundary": BOUNDARY, "source": "text" if a.mode == "text" else a.source, "speaker": a.speaker,
-               "timing_samples": len(all_ttfa)}
+               "timing_samples": len(all_ttfa), "split": a.split}
     print(json.dumps(summary, indent=2))
     out = HERE / "results"
     out.mkdir(exist_ok=True)

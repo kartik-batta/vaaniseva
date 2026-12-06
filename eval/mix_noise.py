@@ -9,24 +9,42 @@ import numpy as np
 import soundfile as sf
 
 
+def active_mask(x: np.ndarray, sr: int = 16000, frame_ms: int = 20, floor_db: float = -40.0):
+    if x.ndim != 1 or not len(x) or not np.isfinite(x).all():
+        raise ValueError("finite mono speech required")
+    n = sr * frame_ms // 1000
+    rms = np.array([np.sqrt(np.mean(x[i:i+n].astype("float64") ** 2)) for i in range(0, len(x), n)])
+    if rms.max() < 1e-5:
+        raise ValueError("silent speech")
+    return np.repeat(rms > rms.max() * 10 ** (floor_db / 20), n)[:len(x)]
+
+
 def active_rms(x: np.ndarray, sr: int, frame_ms: int = 20, floor_db: float = -40.0) -> float:
-    n = int(sr * frame_ms / 1000)
-    frames = [x[i:i + n] for i in range(0, len(x) - n, n)]
-    rms = np.array([np.sqrt(np.mean(f ** 2)) + 1e-12 for f in frames])
-    peak = rms.max()
-    active = rms[20 * np.log10(rms / peak) > floor_db]
-    return float(np.sqrt(np.mean(active ** 2)))
+    return float(np.sqrt(np.mean(x[active_mask(x, sr, frame_ms, floor_db)].astype("float64") ** 2)))
 
 
-def mix(clean: np.ndarray, noise: np.ndarray, snr_db: float, rng: np.random.Generator, sr: int = 16000) -> np.ndarray:
+def mix_with_metadata(clean, noise, snr_db, rng, sr=16000):
+    mask = active_mask(clean, sr)
+    if noise.ndim != 1 or not len(noise) or not np.isfinite(noise).all() or not np.isfinite(snr_db):
+        raise ValueError("invalid noise or SNR")
     if len(noise) < len(clean):
         noise = np.tile(noise, int(np.ceil(len(clean) / len(noise))))
-    start = rng.integers(0, len(noise) - len(clean) + 1)
-    noise = noise[start:start + len(clean)]
-    target = active_rms(clean, sr) / (10 ** (snr_db / 20))
-    noise = noise * (target / (np.sqrt(np.mean(noise ** 2)) + 1e-12))
-    out = clean + noise
-    return out / max(1.0, np.abs(out).max())
+    start = int(rng.integers(0, len(noise) - len(clean) + 1))
+    segment = noise[start:start+len(clean)].astype("float64")
+    speech = clean.astype("float64")
+    rms = np.sqrt(np.mean(segment[mask] ** 2))
+    if rms < 1e-8:
+        raise ValueError("silent noise on active frames")
+    scaled = segment * (np.sqrt(np.mean(speech[mask] ** 2)) / (10 ** (snr_db / 20) * rms))
+    achieved = float(20 * np.log10(np.sqrt(np.mean(speech[mask] ** 2)) / np.sqrt(np.mean(scaled[mask] ** 2))))
+    combined = speech + scaled
+    gain = 0.98 / max(0.98, float(np.abs(combined).max()))
+    return (combined * gain).astype("float32"), {"offset_samples": start, "common_gain": gain, "achieved_snr_db": achieved,
+                                                   "active_samples": int(mask.sum())}
+
+
+def mix(clean, noise, snr_db, rng, sr=16000):
+    return mix_with_metadata(clean, noise, snr_db, rng, sr)[0]
 
 
 if __name__ == "__main__":

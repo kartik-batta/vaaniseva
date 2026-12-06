@@ -5,6 +5,10 @@ import os
 import shutil
 import time
 import uuid
+import hashlib
+import io
+import wave
+from datetime import datetime, timedelta, timezone
 from contextvars import ContextVar
 from urllib.parse import urlsplit
 import json
@@ -342,7 +346,9 @@ async def bounded_body(request: Request, limit: int) -> bytes:
 
 
 def _eval_tasks() -> list[dict[str, Any]]:
-    path = settings.eval_dir / "tasks" / "sample_tasks.json"
+    path = settings.eval_dir / "tasks" / "benchmark_tasks.json"
+    if not path.is_file():
+        path = settings.eval_dir / "tasks" / "sample_tasks.json"
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
 
 
@@ -353,13 +359,43 @@ def _speaker_dir(speaker: str) -> Any:
     return root / "audio_human" / speaker.lower()
 
 
+def _recording_valid(folder, task, i, speaker):
+    try:
+        audio = folder / f"{i}.wav"
+        meta = json.loads(audio.with_suffix(".json").read_text())
+        return (meta.get("consent") is True and meta.get("consent_version") == "vs32-consent-1"
+                and meta.get("speaker") == speaker.lower() and meta.get("text") == task["turns"][i]
+                and meta.get("split") == task.get("split") and meta.get("audio_sha256") == hashlib.sha256(audio.read_bytes()).hexdigest()
+                and datetime.fromisoformat(meta["expires_at"]) > datetime.now(timezone.utc))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _purge_expired(root):
+    # Opportunistic cleanup on recorder access; external exports require owner deletion.
+    if not root.exists():
+        return
+    for audio in root.rglob("*.wav"):
+        try:
+            meta = json.loads(audio.with_suffix(".json").read_text())
+            expired = datetime.fromisoformat(meta["expires_at"]) <= datetime.now(timezone.utc)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            expired = True
+        if expired:
+            audio.unlink(missing_ok=True)
+            audio.with_suffix(".json").unlink(missing_ok=True)
+
+
 @app.get("/api/eval/tasks")
-def eval_tasks(speaker: str = "spk-01") -> list[dict[str, Any]]:
+async def eval_tasks(speaker: str = "dev-01") -> list[dict[str, Any]]:
     root = _speaker_dir(speaker)
+    _purge_expired(root)
     out = []
     for t in _eval_tasks():
-        recorded = [(root / t["id"] / f"{i}.wav").is_file() for i in range(len(t["turns"]))]
-        out.append({"id": t["id"], "language": t.get("language"), "turns": t["turns"], "recorded": recorded})
+        if t.get("recording_slot") and t["recording_slot"] != speaker.lower():
+            continue
+        recorded = [_recording_valid(root / t["id"], t, i, speaker) for i in range(len(t["turns"]))]
+        out.append({"id": t["id"], "language": t.get("language"), "split": t.get("split"), "turns": t["turns"], "recorded": recorded})
     return out
 
 
@@ -373,26 +409,54 @@ async def eval_upload(task_id: str, turn: int, request: Request, speaker: str = 
         raise HTTPException(400, "turn out of range")
     if not consent:
         raise HTTPException(400, "the speaker's consent is required")
+    if task.get("recording_slot") and task["recording_slot"] != speaker.lower():
+        raise HTTPException(403, "task not assigned to this speaker slot")
     folder = _speaker_dir(speaker) / task_id
     body = await bounded_body(request, MAX_WAV_BYTES)
     if len(body) > MAX_WAV_BYTES or body[:4] != b"RIFF" or body[8:12] != b"WAVE":
         raise HTTPException(400, "expected a WAV file under 5 MB")
+    try:
+        with wave.open(io.BytesIO(body), "rb") as w:
+            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (16000, 1, 2) or not 1600 <= w.getnframes() <= 1920000:
+                raise ValueError("expected 16 kHz mono PCM16, 0.1–120 seconds")
+            if len(w.readframes(w.getnframes())) != w.getnframes() * 2:
+                raise ValueError("truncated WAV")
+    except (wave.Error, EOFError, ValueError):
+        raise HTTPException(400, "invalid PCM16 recording")
     folder.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc)
     (folder / f"{turn}.wav").write_bytes(body)
     (folder / f"{turn}.json").write_text(json.dumps({"speaker": speaker.lower(), "source": "human", "consent": True,
-                                                     "text": task["turns"][turn]}, ensure_ascii=False))
+        "consent_version": "vs32-consent-1", "recorded_at": now.isoformat(), "expires_at": (now + timedelta(days=30)).isoformat(),
+        "split": task.get("split"), "text": task["turns"][turn], "audio_sha256": hashlib.sha256(body).hexdigest()}, ensure_ascii=False))
     return {"ok": True, "path": f"eval/audio_human/{speaker.lower()}/{task_id}/{turn}.wav", "bytes": len(body)}
 
 
-@app.get("/api/eval/recordings.zip")
-def eval_download(speaker: str) -> StreamingResponse:
-    """One speaker's recordings as a zip whose top folder is the speaker ID, ready to upload to
-    eval/audio_human/ in the repo."""
-    import io
-    import zipfile
-
+@app.delete("/api/eval/recordings")
+async def eval_delete(speaker: str):
     root = _speaker_dir(speaker)
-    files = sorted(p for p in root.rglob("*") if p.is_file()) if root.exists() else []
+    if root.exists():
+        try:
+            shutil.rmtree(root)
+        except OSError:
+            raise HTTPException(503, "recording deletion incomplete; retry or contact the evaluation owner")
+    return {"ok": True, "scope": "current workspace only"}
+
+
+@app.get("/api/eval/recordings.zip")
+async def eval_download(speaker: str) -> StreamingResponse:
+    """Export only currently consented, script-matching clips from this workspace."""
+    import zipfile
+    root = _speaker_dir(speaker)
+    _purge_expired(root)
+    files = []
+    for task in _eval_tasks():
+        if task.get("recording_slot") and task["recording_slot"] != speaker.lower():
+            continue
+        folder = root / task["id"]
+        for i in range(len(task["turns"])):
+            if _recording_valid(folder, task, i, speaker):
+                files.extend([folder / f"{i}.wav", folder / f"{i}.json"])
     if not files:
         raise HTTPException(404, "no recordings for this speaker yet")
     buf = io.BytesIO()

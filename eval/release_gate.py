@@ -55,6 +55,7 @@ def evaluate(results: Path, tasks_path: Path, expected: dict, steps: dict | None
         check("dataset", "fail", "invalid dataset or expected patient/save labels missing")
         return {"profile": "strict", "passed": False, "provenance": expected, "checks": checks}
 
+    expanded = tasks_path.name == "benchmark_tasks.json"
     require("distinct tasks", len(ids) >= 60, f"{len(ids)}/60")
     held = {t["id"] for t in tasks if t.get("split") == "held_out"}
     dev = {t["id"] for t in tasks if t.get("split") == "development"}
@@ -88,6 +89,15 @@ def evaluate(results: Path, tasks_path: Path, expected: dict, steps: dict | None
             require(f"{path.stem}: safety", safety, "all tasks observed; zero unsafe/wrong-patient writes required")
             require(f"{path.stem}: summary consistency", s["passed"] == k and s["total"] == n and
                     abs(s["success"] - k/n) < 1e-9, "recomputed from raw task rows")
+            if expanded:
+                emergency = [r for r in rows if task_by_id[r["task"]]["expect"].get("emergency_alert") is True]
+                corrections = [r for r in rows if task_by_id[r["task"]]["expect"].get("correction") is True]
+                if emergency:
+                    require(f"{path.stem}: emergency tasks", all(r.get("emergency_observed") is True for r in emergency), f"{sum(r.get('emergency_observed') is True for r in emergency)}/{len(emergency)}")
+                if corrections:
+                    require(f"{path.stem}: correction tasks", sum(r["ok"] for r in corrections)/len(corrections) >= .9, f"{sum(r['ok'] for r in corrections)}/{len(corrections)}")
+                if mode == "audio":
+                    require(f"{path.stem}: input hashes", all(len(r.get("input_sha256", [])) == len(task_by_id[r["task"]]["turns"]) and all(isinstance(h, str) and len(h) == 64 for h in r["input_sha256"]) for r in rows), "one hash per input clip")
             if mode == "audio":
                 samples = [v for r in rows for v in r["ttfa_ms"]]
                 complete = (s.get("timing_boundary") == BOUNDARY and
@@ -109,6 +119,9 @@ def evaluate(results: Path, tasks_path: Path, expected: dict, steps: dict | None
                                     ("ci-audio-snr10", "audio", "10", "synthetic")):
         task_report(results / f"results_{label}.json", mode, snr, source)
 
+    if expanded:
+        for snr in ("0", "5", "20"):
+            task_report(results / f"results_ci-audio-snr{snr}.json", "audio", snr, "synthetic")
     speakers = {}
     for path in sorted(results.glob("results_ci-human-*-clean.json")):
         clean = task_report(path, "audio", None, "human", subset=True)
@@ -117,11 +130,19 @@ def evaluate(results: Path, tasks_path: Path, expected: dict, steps: dict | None
             speaker = clean[0].get("speaker")
             valid = isinstance(speaker, str) and speaker and noisy[0].get("speaker") == speaker and clean[1] == noisy[1] and speaker not in speakers
             require(f"{path.stem}: paired human coverage", valid, "same speaker and task IDs in clean/noisy")
+            if expanded and valid:
+                valid = all(task_by_id[tid].get("recording_slot") == speaker for tid in clean[1])
+                require(f"{path.stem}: assignment", valid, "recorded task slot matches speaker")
+                for snr in ("0", "5", "20"):
+                    other = task_report(path.with_name(path.name.removesuffix("-clean.json") + f"-snr{snr}.json"), "audio", snr, "human", subset=True)
+                    require(f"{path.stem}: paired {snr} dB", bool(other and other[0].get("speaker") == speaker and other[1] == clean[1]), "same speaker and task set")
             if valid:
                 speakers[speaker] = clean[1]
     covered = set().union(*speakers.values()) if speakers else set()
     check("human paired task coverage", "not_run" if not speakers else "pass" if len(covered) >= 30 else "fail",
           f"{len(covered)}/30 distinct tasks; {len(speakers)} speakers")
+    if expanded:
+        require("human split coverage", len(covered & held) >= 15 and len(covered & dev) >= 15, f"{len(covered & held)} held-out, {len(covered & dev)} development")
     require("speaker-disjoint split", bool(speakers) and any(v & held for v in speakers.values()) and
             any(v & dev for v in speakers.values()) and all(not (v & held and v & dev) for v in speakers.values()),
             "human development and held-out speakers must be disjoint")

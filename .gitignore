@@ -14,3 +14,7 @@ eval/noise/
 server.log
 smoke.txt
 gha-creds-*.json
+
+# Consented human recordings must remain outside Git history.
+eval/audio_human/
+eval/audio_benchmark_tts/

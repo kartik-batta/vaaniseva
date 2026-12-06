@@ -19,3 +19,6 @@ Shared role codes are not individual identities; authenticated users can still s
 The approved deployment workflow accepts repository/environment variables ANM_SECRET and ADMIN_SECRET (secret names only). Runtime IAM must already grant access. Secure resume handles remain server-side and are bound to the workspace/visit. Browser workspace identifiers are non-secret guards against stale tabs. All uploaded audio has a bounded streaming body reader. Active requests can finish after expiry; no claims of atomic cancellation of an external write.
 
 VS-31 follow-up: scoped cloud publication is opt-in over Firestore, never an unscoped Cloud Healthcare search API. Only admin may publish a committed visit in the current workspace; ASHA/ANM may read scoped receipts. Cloud resource IDs are opaque per-workspace/per-visit UUIDs. See CLOUD_FHIR.md for trust boundary and dedicated synthetic store IAM.
+
+
+**VS-32 recording policy supersedes earlier instructions:** do not commit human recordings or export ZIPs to Git, even a private repository. Use approved private staging, assigned pseudonymous speaker slots, current consent and 30-day maximum retention. See docs/BENCHMARK.md. Hosted strict evaluation is blocked before model calls until a private recording runner is approved. Quick/full retain the five-task smoke dataset.
