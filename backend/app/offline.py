@@ -44,9 +44,9 @@ def extraction_schema() -> types.Schema:
 
 
 def default_generate(s: Settings) -> Generate:
-    from google import genai
+    from .genai_client import make_client
 
-    client = genai.Client(vertexai=True) if s.use_vertex else genai.Client(api_key=s.api_key)
+    client = make_client(s.api_key, s.use_vertex)
     return client.aio.models.generate_content
 
 

@@ -89,14 +89,16 @@ def main() -> None:
     client = model = None
     if a.engine in ("auto", "gemini") and (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")):
         try:
-            from google import genai
+            from app.genai_client import make_client
 
-            client = genai.Client(api_key=os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
+            client = make_client(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
             model = pick_tts_model(client)
         except Exception as exc:  # noqa: BLE001
             print(f"Gemini TTS unavailable: {redact(exc)[:200]}")
         if a.engine == "gemini" and not model:
             raise SystemExit("No Gemini TTS model available for this key")
+    if a.engine == "auto" and client is not None and not model:
+        print("No Gemini TTS model is available to this key; using espeak-ng")
     engine = f"gemini:{model}" if model else "espeak-ng"
     print(f"TTS engine: {engine}")
 
