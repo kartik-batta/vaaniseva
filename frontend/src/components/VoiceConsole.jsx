@@ -42,8 +42,9 @@ export default function VoiceConsole() {
     switch (e.type) {
       case 'ready': if (e.visit) setVisit(e.visit); break
       case 'transcript': push({ kind: 'say', role: e.role, text: e.text }); break
-      case 'turn_complete': setLog((l) => l.map((x, i) => (i === l.length - 1 ? { ...x, closed: true } : x))); break
+      case 'turn_complete': if (e.visit) setVisit(e.visit); setLog((l) => l.map((x, i) => (i === l.length - 1 ? { ...x, closed: true } : x))); break
       case 'interrupted':
+        if (e.visit) setVisit(e.visit)
         push({ kind: 'event', text: `Interrupted${e.bargein_ms ? ` · agent stopped in ${e.bargein_ms} ms` : ''}` })
         if (e.bargein_ms) setBargeins((b) => [...b, e.bargein_ms])
         break

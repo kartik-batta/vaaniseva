@@ -44,8 +44,8 @@ export default function VoiceNotes() {
     setMsg(`Saved a ${seconds.toFixed(0)} s voice note on this phone.`)
     if (navigator.onLine) sync(); else refresh()
   }
-  const confirm = async (id) => {
-    const r = await fetch(`/api/offline/notes/${id}/confirm`, { method: 'POST' }).then((x) => x.json())
+  const confirm = async (id, revision) => {
+    const r = await fetch(`/api/offline/notes/${id}/confirm?revision=${encodeURIComponent(revision)}`, { method: 'POST' }).then((x) => x.json())
     setMsg(r.result?.ok ? 'Saved. Book follow-up actions below if needed.' : r.result?.error || 'Could not save')
     refresh()
   }
@@ -80,8 +80,8 @@ export default function VoiceNotes() {
           {n.transcript && <p className="muted"><b>Heard:</b> {n.transcript}</p>}
           {n.error && <p className="issue">{n.error}</p>}
           {n.visit && <ReadBack visit={n.visit} changed={NO_CHANGES} />}
-          {n.status === 'needs_review' && n.visit?.complete && (
-            <div className="rec-bar"><button className="rec" onClick={() => confirm(n.id)}>Everything is correct: save</button><span className="muted">Wrong value? Open the live console and say it again, or re-record.</span></div>
+          {n.status === 'needs_review' && n.visit?.complete && n.visit?.identity_verified && (
+            <div className="rec-bar"><button className="rec" onClick={() => confirm(n.id, n.visit.draft_revision)}>I verified the name, MCP and every value: save</button><span className="muted">Wrong value? Open the live console and say it again, or re-record.</span></div>
           )}
           {n.status === 'needs_review' && n.visit && !n.visit.complete && (
             <p className="missing">Cannot save yet: {[...n.visit.missing_fields, ...n.visit.issues].join(', ').replaceAll('_', ' ')}. Re-record the note with these details.</p>

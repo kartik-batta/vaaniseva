@@ -22,7 +22,7 @@ export default function ReadBack({ visit, changed }) {
     return (
       <section className="card readback empty">
         <h2>Visit record</h2>
-        <p>Start the visit and say the mother's name or MCP card number.</p>
+        <p>Start the visit and say both the beneficiary name and MCP card number.</p>
       </section>
     )
   }
@@ -60,7 +60,7 @@ export default function ReadBack({ visit, changed }) {
         </ul>
       )}
       <div className={`save-state ${visit.saved ? 'saved' : ''}`}>
-        {visit.saved ? `Saved to FHIR store after ${visit.confirmed_via === 'voice' ? 'spoken' : 'on-screen'} confirmation` : visit.complete ? 'Ready: waiting for "haan" after read-back' : 'Collecting fields'}
+        {visit.saved ? `Saved to FHIR store after ${visit.confirmed_via === 'voice' ? 'spoken' : 'on-screen'} confirmation` : !visit.identity_verified ? 'Verify name and MCP card' : visit.confirmation_state === 'awaiting_confirmation' ? 'Say confirm save / haan save karo' : visit.complete ? 'Review the exact record before confirming' : 'Collecting fields'}
       </div>
     </section>
   )
