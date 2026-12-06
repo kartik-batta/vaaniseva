@@ -17,7 +17,7 @@ from google.genai import types
 
 from . import fhir, rules
 from .store import Store
-from .confirmation import Confirmation, identity_matches, normalize, spoken_confirmation
+from .confirmation import Confirmation, identity_matches, identity_conflict, spoken_confirmation, valid_field
 
 MATERNAL_SIGNS = sorted(rules.MATERNAL_DANGER_SIGNS)
 NEWBORN_SIGNS = sorted(rules.NEWBORN_DANGER_SIGNS)
@@ -133,22 +133,23 @@ class ToolRouter:
         self.tap_confirmed_by: str | None = None
         self.confirmation = Confirmation()
         self.identity_verified = False
-        self.identity_evidence = ""
         self.identity_turn = ""
+        self.user_transcript_complete = False
         self.call_lock = asyncio.Lock()
 
     # ------------------------------------------------------------ transcripts
-    def on_user_text(self, text: str) -> None:
-        self.identity_turn = (self.identity_turn + text)[-1000:]
-        self.identity_evidence = (self.identity_evidence + text)[-1500:]
-        if self.confirmation.phase == "readback":
+    def on_user_text(self, text: str, final: bool = True) -> None:
+        self.identity_turn = (self.identity_turn + text)[-1500:]
+        if text.strip() and self.confirmation.phase == "readback":
             self.invalidate_readback()
         elif self.confirmation.phase == "awaiting_confirmation":
             self.user_text_since_update = (self.user_text_since_update + text)[-400:]
+            self.user_transcript_complete = final
 
     def invalidate_readback(self) -> None:
         self.confirmation.invalidate()
         self.user_text_since_update = ""
+        self.user_transcript_complete = False
         self.tap_confirmed_by = None
 
     def on_agent_text(self, text: str) -> None:
@@ -166,11 +167,11 @@ class ToolRouter:
             # The model answered without saving: do not carry permission to a later turn.
             self.invalidate_readback()
         self.identity_turn = ""
-        self.identity_evidence += " "
 
     def user_confirmed(self) -> bool:
         return (self.confirmation.phase == "awaiting_confirmation"
                 and self.confirmation.revision == self.revision_token()
+                and self.user_transcript_complete
                 and spoken_confirmation(self.user_text_since_update))
 
     def revision_token(self) -> str:
@@ -258,12 +259,13 @@ class ToolRouter:
         if self.saved_visit:
             return {"ok": False, "error": "Saved visit is locked. Start a new visit."}
         candidates = identity_matches(self.store.beneficiaries.values(), query)
-        observed = identity_matches(self.store.beneficiaries.values(), self.identity_evidence)
-        if len(candidates) != 1 or (observed and any(b["id"] != candidates[0]["id"] for b in observed)):
+        observed = identity_matches(self.store.beneficiaries.values(), self.identity_turn)
+        if (len(candidates) != 1
+                or identity_conflict(candidates[0], query, self.identity_turn)
+                or (observed and any(b["id"] != candidates[0]["id"] for b in observed))):
             self.beneficiary = None
             self.identity_verified = False
             self.draft = {}
-            self.identity_evidence = self.identity_turn
             self.changed_revision()
             return {"ok": False, "error": "No beneficiary uniquely matched; repeat name and MCP card together."}
         b = candidates[0]
@@ -275,12 +277,11 @@ class ToolRouter:
             self.recent_calls.clear()
             self.changed_revision()
         # Model tool arguments alone never establish identity; use the observed ASHA text.
-        verified = identity_matches(self.store.beneficiaries.values(), self.identity_evidence, require_both=True)
+        verified = identity_matches(self.store.beneficiaries.values(), self.identity_turn, require_both=True)
         if len(verified) == 1 and verified[0]["id"] == b["id"]:
             if not self.identity_verified:
                 self.changed_revision()
             self.identity_verified = True
-            self.identity_evidence = ""
         self.beneficiary = b
         self.draft["beneficiary_id"] = b["id"]
         self.visit_type = "hbnc" if b["type"] == "newborn" else "anc"
@@ -306,7 +307,6 @@ class ToolRouter:
         if any(k not in allowed for k in fields):
             return {"ok": False, "error": "Unknown or protected visit field."}
         # Never allow non-finite values or incorrect JSON types into the record.
-        from .confirmation import valid_field
         if any(v is not None and not valid_field(allowed[k], v) for k, v in fields.items()):
             return {"ok": False, "error": "Invalid field type or enum; repeat the measurement."}
         changed = {k: v for k, v in fields.items() if v is not None}
@@ -314,7 +314,6 @@ class ToolRouter:
         if actual:
             self.draft.update(actual)
             self.changed_revision()
-        self.identity_evidence = ""
         st = self.state()
         if st["risk_level"] == "emergency" and not self.alerted_emergency:
             self.alerted_emergency = True
@@ -392,8 +391,8 @@ class ToolRouter:
         return {"ok": True, "appointment": ref, "facility": facility, "start": appt["start"]}
 
     async def _t_request_transport(self, reason: str) -> dict[str, Any]:
-        if not self.beneficiary:
-            return {"ok": False, "error": "Identify the beneficiary first."}
+        if not self.beneficiary or not self.identity_verified:
+            return {"ok": False, "error": "Verify the beneficiary first."}
         if self.state()["risk_level"] not in ("high", "emergency"):
             return {"ok": False, "error": "Transport is only requested for high-risk or emergency flags."}
         sr = fhir.build_transport_request(self.beneficiary["id"], reason)
@@ -423,7 +422,7 @@ class ToolRouter:
         return {"ok": True, "sms_id": sms["id"], "followup_due": follow["due"]}
 
     async def _t_escalate_to_anm(self, reason: str) -> dict[str, Any]:
-        if not self.beneficiary:
+        if not self.beneficiary or not self.identity_verified:
             return {"ok": False, "error": "Identify the beneficiary first."}
         alert = self.store.add_alert(self.beneficiary, self.state()["risk_level"], reason, self.asha_id)
         return {"ok": True, "alert_id": alert["id"]}

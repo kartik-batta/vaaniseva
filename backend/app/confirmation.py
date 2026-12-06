@@ -36,12 +36,19 @@ def identity_matches(records: Iterable[dict], text: str, require_both: bool = Fa
     return names or cards
 
 
+def identity_conflict(beneficiary: dict, query: str, observed: str) -> bool:
+    expected = str(beneficiary["mcp_card"])
+    query_numbers = re.findall(r"\b\d+\b", normalize(query))
+    spoken_cards = re.findall(r"\bmcp(?: card)?(?: number)? (\d+)\b", normalize(observed))
+    return any(number != expected for number in query_numbers + spoken_cards)
+
+
 def spoken_confirmation(text: str) -> bool:
     # Deliberately require an explicit save command, not isolated yes/okay/haan.
     q = normalize(text)
     return q in {
         "confirm save", "yes save", "yes save it", "haan save karo", "han save karo",
-        "haan sahi hai save karo", "haan sab sahi hai save karo", "theek hai save karo",
+        "haan sahi hai save karo", "haan sab sahi hai save karo", "theek hai save karo", "haan theek hai save karo",
         normalize("हाँ सेव करो"), normalize("हां सेव करो"), normalize("हाँ सही है सेव करो"),
         "aamaa save pannunga", "aama save pannunga", "aamaa sari save pannunga",
         "sari save pannunga", normalize("ஆமாம் சேவ் பண்ணுங்க"), normalize("சரி சேவ் பண்ணுங்க"),

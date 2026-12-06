@@ -38,13 +38,17 @@ def msg(**kw):
     return types.LiveServerMessage(**kw)
 
 
-def turn(script_calls=None, audio=False, user=None, interrupted=False):
+def turn(script_calls=None, audio=False, user=None, interrupted=False, output=None, complete=False):
     sc = {}
     if user:
-        sc["input_transcription"] = types.Transcription(text=user)
+        sc["input_transcription"] = types.Transcription(text=user, finished=True)
     if audio:
         sc["model_turn"] = types.Content(role="model", parts=[types.Part(inline_data=types.Blob(
             data=b"\x00\x01" * 240, mime_type="audio/pcm;rate=24000"))])
+    if output is not None:
+        sc["output_transcription"] = types.Transcription(text=output)
+    if complete:
+        sc["turn_complete"] = True
     if interrupted:
         sc["interrupted"] = True
     out = []
@@ -105,6 +109,10 @@ async def test_full_visit_through_bridge(tmp_path):
         turn([fc("update_visit", {"gestational_weeks": 30, "bp_systolic": 150, "bp_diastolic": 100,
                                   "hb_g_dl": 7.2, "weight_kg": 56, "oedema": True}, 2)], audio=True),
         turn(user="ruko", interrupted=True),
+        turn([fc("begin_readback", {}, 5)]),
+        turn(audio=True, output="Priya Devi, MCP 4471, anc. diastolic BP 100; systolic BP 150; "
+                                "pregnancy weeks 30; Hb grams per deciliter 7.2; oedema yes; "
+                                "weight kg 56. Say confirm save or haan save karo.", complete=True),
         turn([fc("save_visit", {"confirmed": True}, 3)], user="haan save karo"),
         turn([fc("book_referral", {"facility": "PHC", "urgency": "today", "reason": "BP 150/100"}, 4)]),
         [msg(usage_metadata=usage)],
@@ -120,7 +128,7 @@ async def test_full_visit_through_bridge(tmp_path):
     assert ws.sent_bytes, "agent audio forwarded to the browser"
     assert session.sent_audio == 1
     names = [r.name for r in session.tool_responses]
-    assert names == ["get_beneficiary_history", "update_visit", "save_visit", "book_referral"]
+    assert names == ["get_beneficiary_history", "update_visit", "begin_readback", "save_visit", "book_referral"]
     assert all(r.response["ok"] for r in session.tool_responses)
     assert store.visits and store.visits[0]["risk_level"] == "high"
     assert store.turn_metrics[-1]["ttfa_ms"] == 640

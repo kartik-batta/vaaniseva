@@ -187,10 +187,12 @@ class LiveBridge:
     async def handle(self, m: types.LiveServerMessage, session: Any) -> None:
         sc = m.server_content
         if sc is not None:
-            if sc.input_transcription and sc.input_transcription.text:
+            if sc.input_transcription:
+                fragment = sc.input_transcription.text or ""
                 if not self.typed_turn:
-                    self.router.on_user_text(sc.input_transcription.text)
-                await self.send_json({"type": "transcript", "role": "user", "text": sc.input_transcription.text})
+                    self.router.on_user_text(fragment, final=getattr(sc.input_transcription, "finished", None) is True)
+                if fragment:
+                    await self.send_json({"type": "transcript", "role": "user", "text": fragment})
             if sc.output_transcription and sc.output_transcription.text:
                 self.router.on_agent_text(sc.output_transcription.text)
                 await self.send_json({"type": "transcript", "role": "agent", "text": sc.output_transcription.text})

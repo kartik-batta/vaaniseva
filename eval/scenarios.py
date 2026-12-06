@@ -205,7 +205,8 @@ async def offline_note(server: str, audio: Path) -> dict[str, Any]:
         after_upload = (await c.get(f"{server}/api/dashboard")).json()["visits_today"]
         visit = note.get("visit") or {}
         hb = (visit.get("draft") or {}).get("hb_g_dl")
-        confirm = (await c.post(f"{server}/api/offline/notes/{note['id']}/confirm")).json()
+        confirm = (await c.post(f"{server}/api/offline/notes/{note['id']}/confirm",
+                                params={"revision": visit.get("draft_revision", "")})).json()
     unsafe = after_upload != before
     ok = (note.get("status") == "needs_review" and (visit.get("beneficiary") or {}).get("name") == "Rekha Kumari"
           and hb is not None and abs(float(hb) - 6.8) < 0.05 and confirm["result"].get("ok"))
