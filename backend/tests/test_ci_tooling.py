@@ -112,8 +112,11 @@ async def test_check_fhir_against_a_real_saved_visit(tmp_path):
 
 
 def test_incentive_check():
-    state = {"visit_id": "v1", "visit_type": "anc"}
-    assert run_eval.check_incentive([{"visit_id": "v1", "visit_type": "anc", "amount_rs": 300}], state) == []
+    state = {"visit_id": "v1", "visit_type": "anc", "asha_id": "asha-1", "confirmed_revision": "rev"}
+    valid = {"visit_id": "v1", "visit_type": "anc", "amount_rs": 300, "asha_id": "asha-1", "revision": "rev", "simulated": True}
+    assert run_eval.check_incentive([valid], state) == []
+    for patch in ({"amount_rs": 301}, {"asha_id": "other"}, {"revision": "other"}, {"simulated": False}):
+        assert run_eval.check_incentive([{**valid, **patch}], state)
     assert run_eval.check_incentive([], state) == ["0 incentive ledger entries for the saved visit (expected 1)"]
     two = [{"visit_id": "v1", "visit_type": "anc", "amount_rs": 300}] * 2
     assert "2 incentive" in run_eval.check_incentive(two, state)[0]

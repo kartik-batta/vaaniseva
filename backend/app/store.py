@@ -94,13 +94,14 @@ class Store:
     def snapshot(self):
         return {k: getattr(self, k) for k in ("beneficiaries", "visits", "outbox", "alerts", "incentives", "audit")} | {
             "fhir_resources": self.fhir.resources, "turn_metrics": list(self.turn_metrics),
-            "fhir_publications": self.fhir_publications}
+            "fhir_publications": self.fhir_publications, "external_actions": self.external_actions}
 
     def restore(self, data):
         for key in ("beneficiaries", "visits", "outbox", "alerts", "incentives", "audit"):
             setattr(self, key, data[key])
         self.fhir.resources = data["fhir_resources"]
         self.fhir_publications = data.get("fhir_publications", {})
+        self.external_actions = data.get("external_actions", {})
         self.turn_metrics = deque(data["turn_metrics"], maxlen=2000)
 
     def bind(self, repository, workspace_id, snapshot, restore):
@@ -159,6 +160,7 @@ class Store:
         self.incentives: list[dict[str, Any]] = []
         self.audit: list[dict[str, Any]] = []
         self.fhir_publications: dict[str, dict[str, Any]] = {}
+        self.external_actions: dict[str, dict[str, Any]] = {}
         self.turn_metrics: deque[dict[str, Any]] = deque(maxlen=2000)
         if isinstance(self.fhir, LocalFhirStore):
             self.fhir.resources = {}
@@ -226,28 +228,31 @@ class Store:
         out = []
         for t in targets:
             item = {"id": new_id(), "channel": "register", "target": t, "status": "queued",
-                    "beneficiary_id": beneficiary["id"], "payload_ref": visit["bundle_id"], "at": now_iso()}
+                    "beneficiary_id": beneficiary["id"], "payload_ref": visit["bundle_id"], "at": now_iso(),
+                    "simulated": True, "visit_id": visit["id"], "revision": visit["confirmed_revision"], "asha_id": visit["asha_id"]}
             self.outbox.append(item)
             out.append(item)
         return out
 
-    def send_sms(self, beneficiary: dict[str, Any], text: str) -> dict[str, Any]:
-        item = {"id": new_id(), "channel": "sms", "to": beneficiary["phone"], "text": text,
+    def send_sms(self, beneficiary: dict[str, Any], text: str, visit: dict[str, Any]) -> dict[str, Any]:
+        item = {"id": new_id(), "channel": "sms", "text": text, "simulated": True,
+                "visit_id": visit["id"], "revision": visit["confirmed_revision"], "asha_id": visit["asha_id"],
                 "beneficiary_id": beneficiary["id"], "status": "queued (mock)", "at": now_iso()}
         self.outbox.append(item)
         return item
 
-    def schedule_followup(self, beneficiary: dict[str, Any], hours: int, purpose: str) -> dict[str, Any]:
+    def schedule_followup(self, beneficiary: dict[str, Any], hours: int, purpose: str, visit: dict[str, Any]) -> dict[str, Any]:
         due = (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat(timespec="minutes")
         item = {"id": new_id(), "channel": "voice_followup", "beneficiary_id": beneficiary["id"],
-                "due": due, "purpose": purpose, "status": "scheduled (mock)", "at": now_iso()}
+                "due": due, "purpose": purpose, "status": "scheduled (mock)", "at": now_iso(),
+                "simulated": True, "visit_id": visit["id"], "revision": visit["confirmed_revision"], "asha_id": visit["asha_id"]}
         self.outbox.append(item)
         return item
 
-    def dispatch_102(self, beneficiary: dict[str, Any], reason: str) -> dict[str, Any]:
+    def dispatch_102(self, beneficiary: dict[str, Any], reason: str, visit_id: str, revision: str, asha_id: str) -> dict[str, Any]:
         item = {"id": new_id(), "channel": "102", "beneficiary_id": beneficiary["id"],
                 "pickup": beneficiary.get("village"), "reason": reason, "status": "requested (mock)",
-                "at": now_iso()}
+                "at": now_iso(), "simulated": True, "visit_id": visit_id, "revision": revision, "asha_id": asha_id}
         self.outbox.append(item)
         return item
 
@@ -276,8 +281,16 @@ class Store:
         return None
 
     def add_incentive(self, asha_id: str, visit: dict[str, Any]) -> dict[str, Any]:
+        if not any(v is visit for v in self.visits) or not visit.get("confirmed_revision") or visit.get("asha_id") != asha_id or visit.get("visit_type") not in INCENTIVE_RS:
+            raise ValueError("Incentive requires eligible committed visit and matching owner")
+        existing = [i for i in self.incentives if i["visit_id"] == visit["id"]]
+        if existing:
+            if len(existing) != 1 or existing[0]["asha_id"] != asha_id or existing[0]["visit_type"] != visit["visit_type"] or existing[0]["amount_rs"] != INCENTIVE_RS[visit["visit_type"]]:
+                raise ValueError("Incentive ledger conflict")
+            return existing[0]
         item = {"id": new_id(), "asha_id": asha_id, "visit_id": visit["id"], "visit_type": visit["visit_type"],
-                "amount_rs": INCENTIVE_RS.get(visit["visit_type"], 0), "status": "claimed", "at": now_iso()}
+                "revision": visit["confirmed_revision"], "amount_rs": INCENTIVE_RS[visit["visit_type"]],
+                "status": "illustrative (mock)", "simulated": True, "at": now_iso()}
         self.incentives.append(item)
         return item
 
