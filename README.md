@@ -1,5 +1,7 @@
 # VaaniSeva: voice for frontline care
 
+**Live demo:** https://vaaniseva.cloud.run (ask the team for the access code) · [Demo-day runbook](docs/DEMO.md)
+
 A real-time voice copilot for India's ASHA health workers, built on the **Gemini Live API** (native audio-to-audio).
 
 The ASHA speaks a home visit in Hinglish, Tanglish or her own dialect. Gemini fills the visit record, reasons over the mother's past visits and asks only for what is missing. It reads the record back; she can interrupt to correct it. After she says "haan", the agent:
