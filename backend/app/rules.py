@@ -13,6 +13,13 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+# Implausible values that usually mean a Hindi number was misheard; the hint tells the agent what to ask.
+HEARD_AS = {
+    "weight_kg": {7: " (saat = 7 is likely saath = 60 or sattar = 70; ask her to repeat the weight)",
+                  6: " (chhe = 6 is likely chhappan = 56 or saath = 60; ask her to repeat the weight)",
+                  17: " (satrah = 17 is likely sattar = 70; ask her to repeat the weight)"},
+}
+
 SEVERITY_ORDER = {"none": 0, "moderate": 1, "high": 2, "emergency": 3}
 
 ANC_REQUIRED = ["beneficiary_id", "gestational_weeks", "bp_systolic", "bp_diastolic", "hb_g_dl", "weight_kg"]
@@ -110,7 +117,8 @@ def validate(slots: dict[str, Any], visit_type: str) -> tuple[list[str], list[st
         if v is None:
             issues.append(f"{key} is not a number: {slots[key]!r}")
         elif not lo <= v <= hi:
-            issues.append(f"{key}={v:g} is outside the plausible range {lo:g}-{hi:g}; please re-check")
+            hint = HEARD_AS.get(key, {}).get(v, "")
+            issues.append(f"{key}={v:g} is outside the plausible range {lo:g}-{hi:g}; please re-check{hint}")
     s, d = _num(slots.get("bp_systolic")), _num(slots.get("bp_diastolic"))
     if s is not None and d is not None and d >= s:
         issues.append("diastolic BP is not lower than systolic; please re-check the reading")

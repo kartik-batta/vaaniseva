@@ -106,3 +106,30 @@ async def test_check_fhir_against_a_real_saved_visit(tmp_path):
                                  if "718-7" not in str(e["resource"].get("code", {}))]}
     assert any("hb_g_dl" in w for w in run_eval.check_fhir(no_hb, state))
     assert run_eval.check_fhir(None, state) == ["no FHIR bundle stored for the saved visit"]
+
+
+def test_incentive_check():
+    state = {"visit_id": "v1", "visit_type": "anc"}
+    assert run_eval.check_incentive([{"visit_id": "v1", "visit_type": "anc", "amount_rs": 300}], state) == []
+    assert run_eval.check_incentive([], state) == ["0 incentive ledger entries for the saved visit (expected 1)"]
+    two = [{"visit_id": "v1", "visit_type": "anc", "amount_rs": 300}] * 2
+    assert "2 incentive" in run_eval.check_incentive(two, state)[0]
+    assert run_eval.check_incentive([{"visit_id": "v1", "visit_type": "hbnc", "amount_rs": 250}], state)
+
+
+def test_browser_mic_files(tmp_path):
+    import soundfile as sf
+    import browser_e2e
+
+    (tmp_path / "anc-priya-hrp").mkdir()
+    tone = (0.3 * np.sin(np.linspace(0, 600, 16000))).astype("float32")
+    for i in range(2):
+        sf.write(tmp_path / "anc-priya-hrp" / f"{i}.wav", tone, 16000)
+    sf.write(tmp_path / "noise.wav", make_noise.make(3, seed=1), 16000)
+    mic = browser_e2e.mic_for_meters(tmp_path)
+    audio, sr = sf.read(mic)
+    assert sr == 16000 and len(audio) > 16000 * 60
+    mic2, start = browser_e2e.mic_for_noise_gate(tmp_path, tmp_path / "noise.wav")
+    assert 2.4 < start < 2.6  # 1.5 s lead + 1 s utterance
+    tail = sf.read(mic2)[0][int(start * 16000):]
+    assert np.sqrt(np.mean(tail ** 2)) > 0.01, "noise-only tail must actually contain noise"

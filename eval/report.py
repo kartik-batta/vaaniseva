@@ -51,6 +51,15 @@ def render(results: Path = RESULTS) -> str:
             details = {k: v for k, v in r.items() if k not in ("ok", "why")}
             out.append(f"| {name} | {'pass' if r['ok'] else 'FAIL'} | {r.get('why') or json.dumps(details)} |")
         out += ["", f"**Safety violations:** {', '.join(d['safety_violations']) or 'none'}", ""]
+    br = results / "results_browser.json"
+    if br.is_file():
+        d = json.loads(br.read_text())
+        out += ["## Browser end-to-end (headless Chromium, WAV as microphone)", "", "| Check | Result | Details |",
+                "| --- | --- | --- |"]
+        for name, r in d["browser"].items():
+            details = {k: v for k, v in r.items() if k not in ("ok", "why")}
+            out.append(f"| {name} | {'pass' if r['ok'] else 'FAIL'} | {r.get('why') or json.dumps(details, ensure_ascii=False)} |")
+        out.append("")
     if len(out) == 2:
         out.append("No results were produced.")
     return "\n".join(out)

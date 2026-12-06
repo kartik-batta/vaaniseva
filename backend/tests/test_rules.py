@@ -65,3 +65,8 @@ def test_newborn_rules():
     assert "hypothermia" in codes(rules.assess({**base, "temperature_c": 35.0}, "hbnc"))
     assert rules.assess({**base, "newborn_danger_signs": ["not_feeding"]}, "hbnc").risk_level == "emergency"
     assert "low_birth_weight" in codes(rules.assess({**base, "newborn_weight_g": 2300}, "hbnc"))
+
+
+def test_implausible_weight_names_the_likely_mishearing():
+    a = rules.assess(anc(weight_kg=7), "anc")
+    assert not a.complete and any("saath = 60" in i for i in a.issues)

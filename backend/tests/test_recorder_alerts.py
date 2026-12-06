@@ -51,7 +51,10 @@ def test_path_traversal_is_refused(client):
     c, root = client
     r = c.post("/api/eval/audio/..%2F..%2Fetc/0", content=wav_bytes())
     assert r.status_code in (404, 405)  # 405 when the built SPA catch-all route is mounted
-    assert not any(root.parent.rglob("0.wav"))
+    # where a successful traversal from <eval_dir>/audio/../../etc would have written
+    assert not (root.parent / "etc" / "0.wav").exists()
+    assert not (root / "etc" / "0.wav").exists()
+    assert not any((root / "audio").rglob("*.wav")) if (root / "audio").exists() else True
 
 
 def test_ack_alert():
