@@ -62,6 +62,24 @@ Open the voice console, tap the mic and say: *"Priya Devi ka visit hai, MCP 4471
 
 No mic or no key? `POST /api/sim/tool` runs any tool without Gemini; the tests show the full flow.
 
+## Sprint 0: check Gemini Live with your key (VS-2)
+
+```bash
+cd backend
+python scripts/live_smoke.py                       # tries gemini-4-live, gemini-3.8-live, gemini-3.1-flash-live-preview
+python scripts/live_smoke.py --wav my_turn.wav --noise courtyard.wav --snr 10
+```
+
+For each model it prints:
+
+- whether the model connects, and whether it accepted the full config or the fallback one
+- first-audio latency after a typed turn and after a spoken turn
+- which tools it called
+- what it heard
+- whether 4 seconds of noise alone made it "hear" speech (a phantom turn)
+
+Results go to `eval/results/smoke_<time>.json`. Put the first working model in `.env` as `GEMINI_LIVE_MODEL`.
+
 ## Configuration
 
 | Variable | Default | Notes |
@@ -84,7 +102,11 @@ If the model rejects an optional feature (custom vocabulary, compression, thinki
 cd backend && pytest -q          # rules, tools, FHIR, API, and the Live bridge against a scripted fake Gemini session
 ```
 
-The spoken benchmark lives in `eval/`, graded by the saved state, not an LLM judge:
+The spoken benchmark lives in `eval/`, graded by the saved state, not an LLM judge.
+
+1. Record the test set in the app's **Benchmark recorder** tab. It saves 16 kHz WAVs to `eval/audio/<task>/<turn>.wav` with the speaker ID.
+2. Create noisy copies at fixed levels with `python eval/make_noisy_set.py --noise courtyard.wav --snr 20 10 5 0`.
+3. Run the benchmark:
 
 ```bash
 python eval/run_eval.py --mode text                 # typed turns: reasoning and tool use only
@@ -105,9 +127,10 @@ gcloud run deploy vaaniseva --source . --region asia-south1 \
 
 ```
 backend/app/   main.py (API, WebSocket), live_bridge.py, tools.py, rules.py, fhir.py, store.py, prompt.py, config.py
-backend/tests/ pytest suite (28 tests)
-frontend/      React + Vite PWA: voice console, read-back card, live meters, ANM dashboard; audio worklets in public/
-eval/          benchmark tasks, noise mixer, runner
+backend/scripts/ live_smoke.py (Gemini Live spike)
+backend/tests/ pytest suite (37 tests)
+frontend/      React + Vite PWA: voice console, read-back card, live meters, ANM dashboard, benchmark recorder; audio worklets in public/
+eval/          benchmark tasks, noise mixer, noisy-set generator, runner
 docs/          AGILE_PLAN.md: sprints, backlog, definition of done
 ```
 

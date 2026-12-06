@@ -3,9 +3,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -70,6 +71,54 @@ def reset() -> dict[str, bool]:
     store.reset()
     routers.clear()
     return {"ok": True}
+
+
+@app.post("/api/alerts/{alert_id}/ack")
+def ack_alert(alert_id: str, by: str = "anm-demo-01") -> dict[str, Any]:
+    alert = store.ack_alert(alert_id, by)
+    if not alert:
+        raise HTTPException(404, "unknown alert")
+    return alert
+
+
+# ------------------------------------------------------------ benchmark recorder (VS-17)
+SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+MAX_WAV_BYTES = 5 * 1024 * 1024
+
+
+def _eval_tasks() -> list[dict[str, Any]]:
+    path = settings.eval_dir / "tasks" / "sample_tasks.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+
+
+@app.get("/api/eval/tasks")
+def eval_tasks() -> list[dict[str, Any]]:
+    out = []
+    for t in _eval_tasks():
+        folder = settings.eval_dir / "audio" / t["id"]
+        recorded = [(folder / f"{i}.wav").is_file() for i in range(len(t["turns"]))]
+        out.append({"id": t["id"], "language": t.get("language"), "turns": t["turns"], "recorded": recorded})
+    return out
+
+
+@app.post("/api/eval/audio/{task_id}/{turn}")
+async def eval_upload(task_id: str, turn: int, request: Request, speaker: str = "anon") -> dict[str, Any]:
+    task = next((t for t in _eval_tasks() if t["id"] == task_id), None)
+    if not SAFE_ID.match(task_id) or task is None:
+        raise HTTPException(404, "unknown task")
+    if not 0 <= turn < len(task["turns"]):
+        raise HTTPException(400, "turn out of range")
+    if not SAFE_ID.match(speaker.lower()):
+        raise HTTPException(400, "speaker must be letters, digits and dashes")
+    body = await request.body()
+    if len(body) > MAX_WAV_BYTES or body[:4] != b"RIFF" or body[8:12] != b"WAVE":
+        raise HTTPException(400, "expected a WAV file under 5 MB")
+    folder = settings.eval_dir / "audio" / task_id
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{turn}.wav").write_bytes(body)
+    (folder / f"{turn}.json").write_text(json.dumps({"speaker": speaker.lower(), "source": "human",
+                                                     "text": task["turns"][turn]}, ensure_ascii=False))
+    return {"ok": True, "path": f"eval/audio/{task_id}/{turn}.wav", "bytes": len(body)}
 
 
 class SimCall(BaseModel):
