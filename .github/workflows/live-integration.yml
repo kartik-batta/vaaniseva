@@ -1,5 +1,13 @@
 # Runs the VaaniSeva scenarios against the real Gemini Live API.
 #
+# Cost policy (each Live session uses Gemini tokens):
+# - Merging to main does NOT run this, unless the merge/PR title contains [live] (quick profile)
+#   or [live:full] (full profile).
+# - Run it by hand from the Actions tab: profile "quick" (default) or "full".
+# - quick = typed tasks + behaviour scenarios on a pinned model (about 11 Live sessions)
+#   full  = model smoke test + typed + spoken clean/noisy + scenarios + browser (about 40 sessions)
+# - The pinned model is the LIVE_MODEL variable (default gemini-3.8-live); the smoke test only runs in full.
+#
 # The Gemini key is read ONLY from the `gemini-live` environment secret GEMINI_API_KEY.
 # - Never triggered by pull requests (forks can never reach the secret); never uses pull_request_target.
 # - The key is passed only to the steps that need it, never written to disk, and masked in logs by GitHub.
@@ -10,14 +18,19 @@ name: Live integration (Gemini)
 on:
   workflow_dispatch:
     inputs:
+      profile:
+        description: "quick = typed tasks + scenarios (~11 sessions); full = everything (~40 sessions)"
+        type: choice
+        options: [quick, full]
+        default: quick
       model:
-        description: "Live model to use (empty = first working model from the smoke test)"
+        description: "Live model (empty = LIVE_MODEL variable, or the smoke test's pick in a full run)"
         required: false
         default: ""
       suites:
-        description: "Comma-separated: smoke,text,audio,scenarios,browser"
+        description: "Advanced: override the profile with a comma-separated list (smoke,text,audio,scenarios,browser)"
         required: false
-        default: "smoke,text,audio,scenarios,browser"
+        default: ""
       strict:
         description: "Fail the job when any behaviour scenario fails"
         type: boolean
@@ -39,11 +52,20 @@ concurrency:
 
 jobs:
   live:
+    # Opt-in on merges: only when the merge commit (PR title) asks for it.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[live]') ||
+      contains(github.event.head_commit.message, '[live:full]')
     runs-on: ubuntu-latest
     environment: gemini-live
     timeout-minutes: 45
     env:
-      SUITES: ${{ github.event.inputs.suites || 'smoke,text,audio,scenarios,browser' }}
+      SUITES: >-
+        ${{ github.event.inputs.suites
+            || ((github.event.inputs.profile == 'full' || contains(github.event.head_commit.message, '[live:full]'))
+                && 'smoke,text,audio,scenarios,browser')
+            || 'text,scenarios' }}
       DATA_DIR: /tmp/vaaniseva-data
       FRONTEND_DIST: ${{ github.workspace }}/frontend/dist
     steps:
@@ -64,11 +86,15 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install
+        shell: bash
         run: |
-          pip install -r backend/requirements-dev.txt playwright
+          pip install -r backend/requirements-dev.txt
           sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng > /dev/null
-          python -m playwright install --with-deps chromium > /dev/null
-          cd frontend && npm ci --no-audit --no-fund && npm run build
+          if [[ "$SUITES" == *browser* ]]; then
+            pip install playwright
+            python -m playwright install --with-deps chromium > /dev/null
+            (cd frontend && npm ci --no-audit --no-fund && npm run build)
+          fi
 
       - name: Check the secret exists (value never printed)
         env:
@@ -106,7 +132,7 @@ jobs:
           python eval/make_noisy_set.py --audio-dir eval/audio_tts --noise eval/noise/synthetic_courtyard.wav --snr 10
 
       - name: Smoke test candidate models
-        if: contains(env.SUITES, 'smoke') || github.event.inputs.model == ''
+        if: contains(env.SUITES, 'smoke')
         shell: bash
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -117,7 +143,7 @@ jobs:
 
       - name: Choose model
         env:
-          REQUESTED: ${{ github.event.inputs.model }}
+          REQUESTED: ${{ github.event.inputs.model || (!contains(env.SUITES, 'smoke') && (vars.LIVE_MODEL || 'gemini-3.8-live')) || '' }}
         run: python eval/choose_model.py
 
       - name: Start server
