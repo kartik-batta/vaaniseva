@@ -106,12 +106,19 @@ async def access_gate(request: Request, call_next):
     session = registry.get(request.cookies.get(sessions.COOKIE))
     if not session:
         return error("session required", 401)
+    claimed = request.headers.get("x-workspace") or request.query_params.get("workspace")
+    if claimed and claimed != session.workspace.id:
+        return error("workspace changed; reload before continuing", 409)
+    if session.exclusive:
+        return error("workspace operation in progress", 409)
     if session.role not in sessions.roles_for(path, request.method):
         return error("role not authorized", 403)
     if not session.allow_request():
         return error("request limit reached", 429)
-    if path in {"/api/demo/reset", "/api/logout"} and session.active:
+    exclusive = path in {"/api/demo/reset", "/api/logout"}
+    if exclusive and session.active:
         return error("stop active operations first", 409)
+    session.exclusive = exclusive
     request.state.session = session
     request.state.role = session.role
     token = current.set(session.workspace)
@@ -122,6 +129,8 @@ async def access_gate(request: Request, call_next):
         return response
     finally:
         session.active -= 1
+        if exclusive:
+            session.exclusive = False
         current.reset(token)
 
 
@@ -142,7 +151,7 @@ async def login(body: Login, request: Request):
     old_token = request.cookies.get(sessions.COOKIE)
     old = registry.get(old_token)
     if old:
-        if old.active:
+        if old.active or old.exclusive:
             return error("stop active operations before switching role", 409)
         token, session = registry.rotate(old_token, old, role)
     else:
@@ -237,6 +246,15 @@ SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MAX_WAV_BYTES = 5 * 1024 * 1024
 
 
+async def bounded_body(request: Request, limit: int) -> bytes:
+    buf = bytearray()
+    async for chunk in request.stream():
+        if len(buf) + len(chunk) > limit:
+            raise HTTPException(413, "request too large")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
 def _eval_tasks() -> list[dict[str, Any]]:
     path = settings.eval_dir / "tasks" / "sample_tasks.json"
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
@@ -270,7 +288,7 @@ async def eval_upload(task_id: str, turn: int, request: Request, speaker: str = 
     if not consent:
         raise HTTPException(400, "the speaker's consent is required")
     folder = _speaker_dir(speaker) / task_id
-    body = await request.body()
+    body = await bounded_body(request, MAX_WAV_BYTES)
     if len(body) > MAX_WAV_BYTES or body[:4] != b"RIFF" or body[8:12] != b"WAVE":
         raise HTTPException(400, "expected a WAV file under 5 MB")
     folder.mkdir(parents=True, exist_ok=True)
@@ -305,7 +323,7 @@ def eval_download(speaker: str) -> StreamingResponse:
 async def offline_upload(request: Request, asha: str = "asha-demo-01", recorded_at: str | None = None) -> dict[str, Any]:
     if not (settings.api_key or settings.use_vertex):
         raise HTTPException(503, "Set GEMINI_API_KEY to process voice notes")
-    body = await request.body()
+    body = await bounded_body(request, MAX_WAV_BYTES * 4)
     if len(body) > MAX_WAV_BYTES * 4 or body[:4] != b"RIFF" or body[8:12] != b"WAVE":
         raise HTTPException(400, "expected a WAV file under 20 MB")
     workspace = current.get()
@@ -323,6 +341,8 @@ def offline_list() -> list[dict[str, Any]]:
 async def offline_confirm(note_id: str, revision: str, by: str = "asha-demo-01") -> dict[str, Any]:
     if note_id not in current.get().offline.notes:
         raise HTTPException(404, "unknown note")
+    if current.get().offline.notes[note_id]["visit_id"] in current.get().active_visits:
+        raise HTTPException(409, "visit has an active voice connection")
     return await current.get().offline.confirm(note_id, f"asha-{current.get().id}" if current.get().scoped else by, revision)
 
 
@@ -387,7 +407,7 @@ async def events(request: Request) -> StreamingResponse:
 
 @app.websocket("/ws/live")
 async def live(ws: WebSocket, visit: str, asha: str = "asha-demo-01", resume: str | None = None,
-               lang: str | None = None) -> None:
+               lang: str | None = None, workspace: str | None = None) -> None:
     await ws.accept()
     local = ws_local(ws)
     registry.prune()
@@ -395,6 +415,9 @@ async def live(ws: WebSocket, visit: str, asha: str = "asha-demo-01", resume: st
     if not origin_ok(ws) or (not local and (not session or session.role not in {"asha", "admin"})):
         await ws.send_text(json.dumps({"type": "error", "message": "session required or role not authorized"}))
         await ws.close(code=4401)
+        return
+    if session and (session.exclusive or (workspace and workspace != session.workspace.id)):
+        await ws.close(code=4403)
         return
     workspace = local_workspace if local else session.workspace
     if not (settings.api_key or settings.use_vertex):
@@ -412,6 +435,8 @@ async def live(ws: WebSocket, visit: str, asha: str = "asha-demo-01", resume: st
     if resume and workspace.resume_handles.get(visit) != resume:
         await ws.close(code=4403)
         return
+    if not local:
+        resume = workspace.resume_handles.get(visit)
     workspace.active_visits.add(visit)
     if session:
         session.active += 1
@@ -419,6 +444,7 @@ async def live(ws: WebSocket, visit: str, asha: str = "asha-demo-01", resume: st
     try:
         s = replace(settings, language_code=lang) if lang in LIVE_LANGUAGES else settings
         bridge = LiveBridge(ws, router, workspace.store, s)
+        bridge.expose_resume = local
         duration = min(900, max(0.01, session.expires - time.monotonic())) if session else 900
         try:
             await asyncio.wait_for(bridge.run(resume_handle=resume), timeout=duration)

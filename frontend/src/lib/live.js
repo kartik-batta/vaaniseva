@@ -1,3 +1,4 @@
+import { getWorkspace } from './access.js'
 
 // Browser side of the voice loop: mic capture, playback, client VAD, latency metrics and reconnect.
 
@@ -10,6 +11,7 @@ const int16ToFloat32 = (buf) => {
 
 export class LiveSession {
   constructor({ visitId, ashaId = 'asha-demo-01', lang = 'hi-IN', onEvent, onStatus, onLevel }) {
+    this.workspace = getWorkspace()
     this.lang = lang
     this.visitId = visitId
     this.ashaId = ashaId
@@ -58,10 +60,12 @@ export class LiveSession {
   }
 
   connect() {
+    if (this.stopped || getWorkspace() !== this.workspace) return
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
     const resume = sessionStorage.getItem(this.resumeKey)
     const qs = new URLSearchParams({ visit: this.visitId, asha: this.ashaId, lang: this.lang })
-    if (resume) qs.set('resume', resume)
+    if (this.workspace === 'local' && resume) qs.set('resume', resume)
+    if (this.workspace !== 'local') qs.set('workspace', this.workspace)
     this.onStatus(this.retries ? 'reconnecting' : 'connecting')
     const ws = new WebSocket(`${proto}://${location.host}/ws/live?${qs}`)
     ws.binaryType = 'arraybuffer'
@@ -69,7 +73,7 @@ export class LiveSession {
     ws.onclose = (e) => {
       if (this.stopped) return this.onStatus('stopped')
       if (e.code === 4401) { window.dispatchEvent(new Event('vaaniseva-auth-required')); return this.onStatus('disconnected') }
-      if (e.code === 4403) sessionStorage.removeItem(this.resumeKey)
+      if (e.code === 4403) { sessionStorage.removeItem(this.resumeKey); return this.onStatus('disconnected') }
       if (this.retries < 3) {
         this.retries += 1
         setTimeout(() => this.connect(), 500 * this.retries)

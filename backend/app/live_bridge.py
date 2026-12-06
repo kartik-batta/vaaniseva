@@ -117,6 +117,7 @@ class LiveBridge:
         self.turn = 0
         self.turn_started_audio = False
         self.resume_handle: str | None = None
+        self.expose_resume = True
         self.send_lock = asyncio.Lock()
         self.typed_turn = False
 
@@ -256,7 +257,8 @@ class LiveBridge:
 
         if m.session_resumption_update and m.session_resumption_update.new_handle:
             self.resume_handle = m.session_resumption_update.new_handle
-            await self.send_json({"type": "resume_handle", "handle": self.resume_handle})
+            if self.expose_resume:
+                await self.send_json({"type": "resume_handle", "handle": self.resume_handle})
 
         if m.go_away:
             await self.send_json({"type": "go_away", "time_left": str(m.go_away.time_left)})

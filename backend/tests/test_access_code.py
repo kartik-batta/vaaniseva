@@ -104,3 +104,30 @@ def test_csrf_rate_limit_and_duplicate_role_code(clients, monkeypatch):
     assert c.get("/api/dashboard").status_code == 429
     monkeypatch.setattr(main.settings, "admin_access_code", main.settings.access_code)
     assert clients[1].post("/api/login", json={"code": "demo-asha-123"}).status_code == 401
+
+
+def test_workspace_header_and_exclusive_operation(clients):
+    a, b, _ = clients
+    own = login(a)["workspace"]
+    other = login(b)["workspace"]
+    assert a.get("/api/dashboard", headers={"X-Workspace": other}).status_code == 409
+    assert a.get("/api/dashboard", headers={"X-Workspace": own}).status_code == 200
+    session = main.registry.get(a.cookies.get(sessions.COOKIE))
+    session.active = 1
+    assert a.post("/api/logout").status_code == 409
+    assert a.post("/api/login", json={"code": "demo-admin-789"}).status_code == 409
+    session.active = 0
+    session.exclusive = True
+    assert a.get("/api/dashboard").status_code == 409
+
+
+def test_admin_reset_is_scoped(clients):
+    a, b, _ = clients
+    login(a, "demo-admin-789")
+    login(b, "demo-admin-789")
+    for c in (a, b):
+        assert c.post("/api/sim/tool", json={"visit_id": "shared-id", "name": "get_beneficiary_history",
+            "args": {"query": "Priya Devi MCP 4471"}, "user_text": "Priya Devi MCP 4471"}).json()["result"]["ok"]
+    assert a.post("/api/demo/reset").status_code == 200
+    assert a.get("/api/visits/shared-id").status_code == 404
+    assert b.get("/api/visits/shared-id").status_code == 200

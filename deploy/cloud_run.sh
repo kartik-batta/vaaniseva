@@ -63,7 +63,7 @@ if [[ "$USE_ACCESS_CODE" == "true" ]] && ! gcloud secrets describe "$ACCESS_SECR
   code="$(python3 -c 'import secrets; print(secrets.token_urlsafe(9))')"
   printf '%s' "$code" | gcloud secrets create "$ACCESS_SECRET" --project "$PROJECT" \
     --replication-policy=user-managed --locations="$REGION" --data-file=-
-  echo "Access code for the team (shown once; also in Secret Manager as $ACCESS_SECRET): $code"
+  echo "Access code created in Secret Manager as $ACCESS_SECRET; retrieve it privately."
 fi
 [[ "$USE_ACCESS_CODE" == "true" ]] && gcloud secrets add-iam-policy-binding "$ACCESS_SECRET" --project "$PROJECT" \
   --member="serviceAccount:$RUNTIME_SA" --role=roles/secretmanager.secretAccessor >/dev/null

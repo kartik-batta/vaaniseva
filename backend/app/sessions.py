@@ -27,6 +27,7 @@ class Session:
     requests: deque = field(default_factory=deque)
     active: int = 0
     revoked: bool = False
+    exclusive: bool = False
 
     def valid(self):
         return not self.revoked and time.monotonic() < self.expires

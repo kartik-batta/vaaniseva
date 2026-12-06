@@ -15,3 +15,5 @@ Current ASHA code remains APP_ACCESS_CODE. For future release provision distinct
 
 ## Remaining limitations
 Shared role codes are not individual identities; authenticated users can still submit malicious input to their own demo. Session state is in-memory and lost on restart; no cross-instance security or durable data recovery. Login global limit can be exhausted; production requires managed IAM, distributed rate limits, audit retention and consent controls. No paid Gemini evaluation or real deployed acceptance claimed. Keep issue #40 open until release validation.
+
+The approved deployment workflow accepts repository/environment variables ANM_SECRET and ADMIN_SECRET (secret names only). Runtime IAM must already grant access. Secure resume handles remain server-side and are bound to the workspace/visit. Browser workspace identifiers are non-secret guards against stale tabs. All uploaded audio has a bounded streaming body reader. Active requests can finish after expiry; no claims of atomic cancellation of an external write.
