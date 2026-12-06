@@ -49,7 +49,7 @@ export default function Dashboard() {
                   <td>{v.name}<div className="muted">{v.village}</div></td>
                   <td><span className={`pill risk-${v.risk_level}`}>{v.risk_level}</span></td>
                   <td>{v.risk_flags.map((f) => f.message).join('; ')}</td>
-                  <td>{v.referral ? `${v.referral.facility}, ${v.referral.start.slice(0, 16).replace('T', ' ')}` : <span className="muted">not booked</span>}</td>
+                  <td>{v.referral ? `${v.referral.facility} · ${v.referral.status || 'proposal (mock)'}` : <span className="muted">no proposal</span>}</td>
                   <td>{fmt(v.saved_at)}</td>
                 </tr>
               ))}
@@ -64,7 +64,7 @@ export default function Dashboard() {
         </section>
         <section className="card">
           <h2>Outbox (mock adapters)</h2>
-          <ul className="list">{d.outbox.length ? d.outbox.map((o) => <li key={o.id}><b>{o.channel === 'register' ? o.target : o.channel.toUpperCase()}</b> {o.text || o.reason || o.purpose || o.status} <span className="muted">{fmt(o.at)}</span></li>) : <li className="muted">Empty</li>}</ul>
+          <ul className="list">{d.outbox.length ? d.outbox.map((o) => <li key={o.id}><b>{o.channel === 'register' ? o.target : o.channel.toUpperCase()}</b> {o.text || o.reason || o.purpose || o.status} <span className="muted">· {o.status}</span> <span className="muted">{fmt(o.at)}</span></li>) : <li className="muted">Empty</li>}</ul>
         </section>
       </div>
       <section className="card">

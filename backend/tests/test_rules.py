@@ -3,7 +3,7 @@ from app import rules
 
 def anc(**kw):
     base = dict(beneficiary_id="b1", gestational_weeks=28, bp_systolic=120, bp_diastolic=80, hb_g_dl=11.5,
-                weight_kg=55)
+                weight_kg=55, danger_signs=[])
     base.update(kw)
     return base
 
@@ -59,7 +59,7 @@ def test_bp_trend_against_history():
 
 def test_newborn_rules():
     base = dict(beneficiary_id="n1", newborn_age_days=5, newborn_weight_g=2700, temperature_c=36.8,
-                breastfeeding_ok=True)
+                breastfeeding_ok=True, newborn_danger_signs=[])
     assert rules.assess(base, "hbnc").risk_level == "none"
     assert "fast_breathing" in codes(rules.assess({**base, "resp_rate": 64}, "hbnc"))
     assert "hypothermia" in codes(rules.assess({**base, "temperature_c": 35.0}, "hbnc"))

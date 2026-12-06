@@ -95,6 +95,8 @@ async def test_emergency_auto_alerts_anm_and_allows_transport(router):
     await identify(router)
     await router.call("update_visit", {"danger_signs": ["vaginal_bleeding"]})
     assert any(a["severity"] == "emergency" for a in router.store.alerts)
+    assert not (await router.call("request_transport", {"reason": "Bleeding"}))["ok"]
+    router.on_user_text("confirm 102 transport")
     r = await router.call("request_transport", {"reason": "Bleeding"})
     assert r["ok"] and any(o["channel"] == "102" for o in router.store.outbox)
 

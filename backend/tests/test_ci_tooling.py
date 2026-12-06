@@ -96,7 +96,7 @@ async def test_check_fhir_against_a_real_saved_visit(tmp_path):
     router = ToolRouter(Store(tmp_path), visit_id="fhir-check")
     await identify(router)
     await router.call("update_visit", {"gestational_weeks": 30, "bp_systolic": 150, "bp_diastolic": 100,
-                                       "hb_g_dl": 7.2, "weight_kg": 56, "oedema": True})
+                                       "hb_g_dl": 7.2, "weight_kg": 56, "oedema": True, "danger_signs": []})
     await complete_readback(router)
     router.on_user_text("haan save karo")
     assert (await router.call("save_visit", {"confirmed": True}))["ok"]

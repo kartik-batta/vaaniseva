@@ -107,11 +107,11 @@ async def test_full_visit_through_bridge(tmp_path):
     turns = [
         turn([fc("get_beneficiary_history", {"query": "Priya Devi"}, 1)], user="Priya Devi, MCP 4471"),
         turn([fc("update_visit", {"gestational_weeks": 30, "bp_systolic": 150, "bp_diastolic": 100,
-                                  "hb_g_dl": 7.2, "weight_kg": 56, "oedema": True}, 2)], audio=True),
+                                  "hb_g_dl": 7.2, "weight_kg": 56, "oedema": True, "danger_signs": []}, 2)], audio=True),
         turn(user="ruko", interrupted=True),
         turn([fc("begin_readback", {}, 5)]),
         turn(audio=True, output="Priya Devi, MCP 4471, anc. diastolic BP 100; systolic BP 150; "
-                                "pregnancy weeks 30; Hb grams per deciliter 7.2; oedema yes; "
+                                "danger signs none; pregnancy weeks 30; Hb grams per deciliter 7.2; oedema yes; "
                                 "weight kg 56. Say confirm save or haan save karo.", complete=True),
         turn([fc("save_visit", {"confirmed": True}, 3)], user="haan save karo"),
         turn([fc("book_referral", {"facility": "PHC", "urgency": "today", "reason": "BP 150/100"}, 4)]),

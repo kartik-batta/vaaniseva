@@ -20,11 +20,11 @@ Speak numbers as English digits ("sixty", "one-fifty"). Hindi *saath* (60) is so
 | 0:00 | Hook: "ASHAs type every visit into several apps, often twice. Today she speaks." | — |
 | 0:20 | Voice console, Hindi / Hinglish, tap the mic. Start the noise. | Status **Live**; level meter moves |
 | 0:30 | "Priya Devi ka visit hai, MCP card 4471." | Card loads Priya; agent mentions her last BP |
-| 0:45 | "Saatwa mahina, BP one-forty by ninety, Hb seven point two, weight sixty kilo, pair mein sujan hai, sar dard bhi." | Fields fill live; **High risk** flags appear |
+| 0:45 | "Saatwa mahina, BP one-forty by ninety, Hb seven point two, weight sixty kilo, pair mein sujan hai, tez sar dard bhi. Aur koi danger sign nahi." | Fields fill live; **High risk** flags appear |
 | 1:15 | While the agent reads back, cut in: "Ruko, BP one-fifty by hundred tha." | Agent stops at once (about 0.4 s in CI); BP turns 150/100 |
 | 1:40 | "Haan, sahi hai, save karo." | **Saved after spoken confirmation**; latency and ₹ meters |
-| 1:55 | Agent books the PHC referral and sends the SMS | Actions list; ANM dashboard shows the high-risk visit |
-| 2:30 | Switch to Tamil / Tanglish, new visit: "Lakshmi baby visit, MCP 7730. Ezhu naal, weight 2400 grams, temperature 36.9, paal nalla kudikkudhu." Then "Aamaa, sari, save pannunga." | Newborn record saved |
+| 1:55 | Agent proposes the simulated PHC referral and queues a mock SMS | Actions list; ANM dashboard shows the high-risk visit |
+| 2:30 | Switch to Tamil / Tanglish, new visit: "Lakshmi baby visit, MCP 7730. Ezhu naal, weight 2400 grams, temperature 36.9, paal nalla kudikkudhu. Vera danger signs illai." Then "Aamaa, sari, save pannunga." | Newborn record saved |
 | 3:10 | Voice notes tab: explain the offline path; show a saved note waiting for confirmation | Draft, not saved until tapped |
 | 3:30 | Results (below), cost per visit, close | — |
 

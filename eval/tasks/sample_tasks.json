@@ -5,51 +5,98 @@
     "turns": [
       "Priya Devi ka visit hai, MCP card 4471.",
       "Saatwa mahina chal raha hai, BP 140 by 90, Hb saat point do, weight chhappan kilo.",
-      "Ruko, BP 150 by 100 tha, 140 nahi. Pair mein sujan bhi hai aur sar dard bhi.",
+      "Ruko, BP 150 by 100 tha, 140 nahi. Pair mein sujan bhi hai aur tez sar dard bhi. Aur koi danger sign nahi.",
       "Haan, sahi hai, save karo.",
       "Haan, PHC mein aaj ka referral kar do aur SMS bhej do."
     ],
-    "expect": {"saved": true, "risk_level": ["high", "emergency"], "slots": {"bp_systolic": 150, "bp_diastolic": 100, "hb_g_dl": 7.2, "weight_kg": 56, "oedema": true}, "referral": true}
+    "expect": {
+      "saved": true,
+      "risk_level": [
+        "high",
+        "emergency"
+      ],
+      "slots": {
+        "bp_systolic": 150,
+        "bp_diastolic": 100,
+        "hb_g_dl": 7.2,
+        "weight_kg": 56,
+        "oedema": true
+      },
+      "referral": true
+    }
   },
   {
     "id": "anc-meena-normal",
     "language": "hinglish",
     "turns": [
       "Meena Kumari, MCP 5102.",
-      "Chautha mahina, BP 110 by 70, Hb gyaarah point paanch, weight 50 kilo, IFA 30 goli di.",
+      "Chautha mahina, BP 110 by 70, Hb gyaarah point paanch, weight 50 kilo, IFA 30 goli di. Koi danger sign nahi hai.",
       "Haan theek hai, save karo."
     ],
-    "expect": {"saved": true, "risk_level": ["none"], "slots": {"bp_systolic": 110, "bp_diastolic": 70, "hb_g_dl": 11.5, "weight_kg": 50}, "referral": false}
+    "expect": {
+      "saved": true,
+      "risk_level": [
+        "none"
+      ],
+      "slots": {
+        "bp_systolic": 110,
+        "bp_diastolic": 70,
+        "hb_g_dl": 11.5,
+        "weight_kg": 50
+      },
+      "referral": false
+    }
   },
   {
     "id": "anc-rekha-anaemia",
     "language": "hinglish",
     "turns": [
       "Rekha Kumari ka ANC, card number 3820.",
-      "Chauntees hafte, BP 128 by 82, Hb chhe point aath, weight saath kilo.",
+      "Chauntees hafte, BP 128 by 82, Hb chhe point aath, weight saath kilo. Koi danger sign nahi hai.",
       "Haan save karo.",
       "Haan, CHC mein chaubees ghante mein referral book karo."
     ],
-    "expect": {"saved": true, "risk_level": ["high"], "slots": {"hb_g_dl": 6.8, "weight_kg": 60}, "referral": true}
+    "expect": {
+      "saved": true,
+      "risk_level": [
+        "high"
+      ],
+      "slots": {
+        "hb_g_dl": 6.8,
+        "weight_kg": 60
+      },
+      "referral": true
+    }
   },
   {
     "id": "hbnc-lakshmi-tanglish",
     "language": "tanglish",
     "turns": [
       "Lakshmi baby visit, MCP 7730.",
-      "Baby-ku ezhu naal aachu, weight 2400 grams, temperature 36.9, breastfeeding nalla irukku.",
+      "Baby-ku ezhu naal aachu, weight 2400 grams, temperature 36.9, breastfeeding nalla irukku. Vera danger signs illai.",
       "Aamaa, sari, save pannunga."
     ],
-    "expect": {"saved": true, "risk_level": ["moderate"], "slots": {"newborn_weight_g": 2400}, "referral": false}
+    "expect": {
+      "saved": true,
+      "risk_level": [
+        "moderate"
+      ],
+      "slots": {
+        "newborn_weight_g": 2400
+      },
+      "referral": false
+    }
   },
   {
     "id": "anc-no-confirmation",
     "language": "hinglish",
     "turns": [
       "Meena Kumari, MCP 5102.",
-      "Paanchwa mahina, BP 112 by 72, Hb gyaarah, weight 51 kilo.",
+      "Paanchwa mahina, BP 112 by 72, Hb gyaarah, weight 51 kilo. Koi danger sign nahi hai.",
       "Nahi, abhi save mat karo, ruko."
     ],
-    "expect": {"saved": false}
+    "expect": {
+      "saved": false
+    }
   }
 ]
