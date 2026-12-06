@@ -209,6 +209,15 @@ class Store:
         self.publish("alert", {"alert": item})
         return item
 
+    def ack_alert(self, alert_id: str, by: str) -> dict[str, Any] | None:
+        for a in self.alerts:
+            if a["id"] == alert_id:
+                a.update(status="acknowledged", acked_by=by, acked_at=now_iso())
+                self.log("alert_acknowledged", alert_id=alert_id, by=by)
+                self.publish("alert", {"alert": a})
+                return a
+        return None
+
     def add_incentive(self, asha_id: str, visit: dict[str, Any]) -> dict[str, Any]:
         item = {"id": new_id(), "asha_id": asha_id, "visit_id": visit["id"], "visit_type": visit["visit_type"],
                 "amount_rs": INCENTIVE_RS.get(visit["visit_type"], 0), "status": "claimed", "at": now_iso()}

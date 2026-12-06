@@ -45,6 +45,7 @@ class Settings:
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("DATA_DIR", "./data")))
     fhir_backend: str = field(default_factory=lambda: os.getenv("FHIR_BACKEND", "local"))
     fhir_store_path: str = field(default_factory=lambda: os.getenv("FHIR_STORE_PATH", ""))
+    eval_dir: Path = field(default_factory=lambda: Path(os.getenv("EVAL_DIR", "../eval")))
     frontend_dist: Path = field(default_factory=lambda: Path(os.getenv("FRONTEND_DIST", "../frontend/dist")))
     usd_inr: float = field(default_factory=lambda: float(os.getenv("USD_INR", "88")))
     # USD per 1M tokens (Gemini Live list prices; override if they change)

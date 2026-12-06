@@ -4,6 +4,7 @@ const fmt = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digi
 
 export default function Dashboard() {
   const [d, setD] = useState(null)
+  const [filter, setFilter] = useState('all')
   const load = () => fetch('/api/dashboard').then((r) => r.json()).then(setD).catch(() => {})
   useEffect(() => {
     load()
@@ -14,6 +15,9 @@ export default function Dashboard() {
   }, [])
   if (!d) return <p className="muted pad">Loading…</p>
   const reset = async () => { await fetch('/api/demo/reset', { method: 'POST' }); load() }
+  const ack = async (id) => { await fetch(`/api/alerts/${id}/ack`, { method: 'POST' }); load() }
+  const queue = d.high_risk_queue.filter((v) => filter === 'all' || v.risk_level === filter)
+  const counts = d.high_risk_queue.reduce((c, v) => ({ ...c, [v.risk_level]: (c[v.risk_level] || 0) + 1 }), {})
   return (
     <div className="dash">
       <div className="kpis">
@@ -25,12 +29,21 @@ export default function Dashboard() {
         <div className="kpi"><b>₹{d.incentives_rs}</b><span>ASHA incentives logged</span></div>
       </div>
       <section className="card">
-        <h2>High-risk queue</h2>
-        {d.high_risk_queue.length === 0 ? <p className="muted">No flagged visits yet.</p> : (
+        <div className="queue-head">
+          <h2>High-risk queue</h2>
+          <div className="chips" role="group" aria-label="Filter by risk">
+            {['all', 'emergency', 'high', 'moderate'].map((f) => (
+              <button key={f} className={filter === f ? 'chip active' : 'chip'} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+                {f}{f !== 'all' && counts[f] ? ` (${counts[f]})` : ''}
+              </button>
+            ))}
+          </div>
+        </div>
+        {queue.length === 0 ? <p className="muted">No flagged visits{filter !== 'all' ? ` at ${filter} risk` : ''}.</p> : (
           <table className="grid">
             <thead><tr><th>Beneficiary</th><th>Risk</th><th>Flags</th><th>Referral</th><th>Saved</th></tr></thead>
             <tbody>
-              {d.high_risk_queue.map((v) => (
+              {queue.map((v) => (
                 <tr key={v.id}>
                   <td>{v.name}<div className="muted">{v.village}</div></td>
                   <td><span className={`pill risk-${v.risk_level}`}>{v.risk_level}</span></td>
@@ -46,7 +59,7 @@ export default function Dashboard() {
       <div className="two">
         <section className="card">
           <h2>Alerts</h2>
-          <ul className="list">{d.alerts.length ? d.alerts.map((a) => <li key={a.id}><span className={`pill risk-${a.severity}`}>{a.severity}</span> {a.name}: {a.reason} <span className="muted">{fmt(a.at)}</span></li>) : <li className="muted">None</li>}</ul>
+          <ul className="list">{d.alerts.length ? d.alerts.map((a) => <li key={a.id} className={a.status === 'acknowledged' ? 'acked' : ''}><span className={`pill risk-${a.severity}`}>{a.severity}</span> {a.name}: {a.reason} <span className="muted">{fmt(a.at)}</span>{' '}{a.status === 'acknowledged' ? <span className="muted">· acknowledged {fmt(a.acked_at)}</span> : <button className="link" onClick={() => ack(a.id)}>Acknowledge</button>}</li>) : <li className="muted">None</li>}</ul>
         </section>
         <section className="card">
           <h2>Outbox (mock adapters)</h2>
