@@ -31,7 +31,7 @@ Return JSON only:
 - visit_type: "anc" for a pregnancy visit, "hbnc" for a newborn visit
 - every visit field she clearly stated. If she corrected a value, use the corrected one.
   Hindi numbers that sound alike: saat = 7, saath = 60, sattar = 70; chhappan = 56.
-  Leave out anything she did not say. Never guess.
+  Use null for every field she did not say. Never guess.
 """
 
 Generate = Callable[..., Awaitable[Any]]
@@ -40,9 +40,13 @@ Generate = Callable[..., Awaitable[Any]]
 def extraction_schema() -> types.Schema:
     update = next(d for d in declarations() if d.name == "update_visit")
     props = copy.deepcopy(update.parameters.properties)
+    # Structured output only reliably fills *required* keys, so every visit field is required but
+    # nullable: the model must answer each one, with null when the ASHA did not say it.
+    for schema in props.values():
+        schema.nullable = True
     props["transcript"] = types.Schema(type="STRING", description="Verbatim transcript")
     props["beneficiary_query"] = types.Schema(type="STRING", description="Name or MCP card number as said")
-    return types.Schema(type="OBJECT", properties=props, required=["transcript", "beneficiary_query"])
+    return types.Schema(type="OBJECT", properties=props, required=list(props))
 
 
 def default_generate(s: Settings) -> Generate:

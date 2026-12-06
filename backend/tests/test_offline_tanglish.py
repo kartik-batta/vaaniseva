@@ -87,8 +87,20 @@ async def test_failed_extraction_and_unknown_beneficiary_are_kept_as_failed(note
 
 
 def test_extraction_schema_reuses_tool_fields():
-    props = extraction_schema().properties
+    schema = extraction_schema()
+    props = schema.properties
     assert {"bp_systolic", "newborn_danger_signs", "transcript", "beneficiary_query"} <= set(props)
+    # live CI showed optional keys being skipped: every key is required, visit fields nullable
+    assert set(schema.required) == set(props)
+    assert props["hb_g_dl"].nullable and not props["transcript"].nullable
+
+
+async def test_null_fields_from_model_are_ignored(notes):
+    make, store, _ = notes
+    payload = {k: None for k in extraction_schema().properties}
+    payload.update(PRIYA)
+    note = await make(payload).ingest(wav_bytes(), "asha-1", None)
+    assert note["status"] == "needs_review" and note["visit"]["complete"]
 
 
 def test_follow_up_endpoint_blocks_save():
