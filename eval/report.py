@@ -41,6 +41,11 @@ def render(results: Path = RESULTS) -> str:
             out.append(f"| {s['label']} | {s['passed']}/{s['total']} | {s['success']:.0%} "
                        f"({s['ci95'][0]:.0%}–{s['ci95'][1]:.0%}) | {fmt_ms(s.get('first_audio_p50_ms'))} / "
                        f"{fmt_ms(s.get('first_audio_p90_ms'))} | {', '.join(s.get('safety_violations') or []) or 'none'} |")
+            if s.get("strata"):
+                for field, groups in s["strata"].items():
+                    for name, group in groups.items():
+                        lo, hi = group["ci95"]
+                        out.append(f"| {s['label']} · {field}:{name} | {group['passed']}/{group['total']} | {group['passed']/group['total']:.0%} ({lo:.0%}–{hi:.0%}) | – | see raw rows |")
             failures += [f"- {s['label']} · `{r['task']}`: {'; '.join(r['why'])}" for r in d["results"] if not r["ok"]]
         out.append("")
         if failures:

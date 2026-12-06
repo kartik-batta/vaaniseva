@@ -107,6 +107,13 @@ jobs:
             (cd frontend && npm ci --no-audit --no-fund && npm run build)
           fi
 
+      - name: Strict dataset preflight (no model calls)
+        if: env.RELEASE_PROFILE == 'strict'
+        run: |
+          python eval/dataset.py --require-human
+          echo "::error::Strict human evaluation requires an approved private recording runner; do not put recordings in Git."
+          exit 1
+
       - name: Check the secret exists (value never printed)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

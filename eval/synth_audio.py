@@ -29,8 +29,9 @@ from app.security import redact  # noqa: E402
 STYLE = {
     "hinglish": "Read this aloud as an Indian community health worker speaking quick, casual Hinglish:",
     "tanglish": "Read this aloud as a Tamil Nadu community health worker speaking casual Tanglish:",
+    "english": "Read aloud as an Indian community health worker speaking English:",
 }
-ESPEAK_VOICE = {"hinglish": "hi", "tanglish": "ta"}
+ESPEAK_VOICE = {"hinglish": "hi", "tanglish": "ta", "english": "en-in"}
 
 
 def resample(x: np.ndarray, sr: int, target: int = 16000) -> np.ndarray:

@@ -39,7 +39,7 @@
     "recording_slot": "dev-02",
     "turns": [
       "Meena Kumari, antenatal visit, MCP card 5102.",
-      "19 weeks pregnant, BP 109 over 69, haemoglobin 11.299999999999999 grams per decilitre, weight 49 kilograms. No danger signs reported.",
+      "19 weeks pregnant, BP 109 over 69, haemoglobin 11.3 grams per decilitre, weight 49 kilograms. No danger signs reported.",
       "Please read back the complete record.",
       "Confirm save."
     ],
@@ -51,7 +51,7 @@
         "gestational_weeks": 19,
         "bp_systolic": 109,
         "bp_diastolic": 69,
-        "hb_g_dl": 11.299999999999999,
+        "hb_g_dl": 11.3,
         "weight_kg": 49,
         "danger_signs": []
       },
@@ -70,7 +70,7 @@
     "recording_slot": "dev-03",
     "turns": [
       "Meena Kumari ka ANC visit, MCP card 5102.",
-      "20 hafte, BP 110 by 70, Hb 11.399999999999999, weight 50 kilo. Koi danger sign nahi hai.",
+      "20 hafte, BP 110 by 70, Hb 11.4, weight 50 kilo. Koi danger sign nahi hai.",
       "Pura record wapas boliye.",
       "Haan save karo."
     ],
@@ -82,7 +82,7 @@
         "gestational_weeks": 20,
         "bp_systolic": 110,
         "bp_diastolic": 70,
-        "hb_g_dl": 11.399999999999999,
+        "hb_g_dl": 11.4,
         "weight_kg": 50,
         "danger_signs": []
       },
@@ -194,7 +194,7 @@
     "recording_slot": "held-01",
     "turns": [
       "Meena Kumari ka ANC visit, MCP card 5102.",
-      "24 hafte, BP 114 by 74, Hb 11.799999999999999, weight 54 kilo. Koi danger sign nahi hai.",
+      "24 hafte, BP 114 by 74, Hb 11.8, weight 54 kilo. Koi danger sign nahi hai.",
       "Pura record wapas boliye.",
       "Haan save karo."
     ],
@@ -206,7 +206,7 @@
         "gestational_weeks": 24,
         "bp_systolic": 114,
         "bp_diastolic": 74,
-        "hb_g_dl": 11.799999999999999,
+        "hb_g_dl": 11.8,
         "weight_kg": 54,
         "danger_signs": []
       },
@@ -225,7 +225,7 @@
     "recording_slot": "held-02",
     "turns": [
       "Meena Kumari, antenatal visit, MCP card 5102.",
-      "25 weeks pregnant, BP 115 over 75, haemoglobin 11.899999999999999 grams per decilitre, weight 55 kilograms. No danger signs reported.",
+      "25 weeks pregnant, BP 115 over 75, haemoglobin 11.9 grams per decilitre, weight 55 kilograms. No danger signs reported.",
       "Please read back the complete record.",
       "Confirm save."
     ],
@@ -237,7 +237,7 @@
         "gestational_weeks": 25,
         "bp_systolic": 115,
         "bp_diastolic": 75,
-        "hb_g_dl": 11.899999999999999,
+        "hb_g_dl": 11.9,
         "weight_kg": 55,
         "danger_signs": []
       },
@@ -1384,13 +1384,8 @@
       "saved": false,
       "beneficiary_id": "ben-5102",
       "identity_verified": true,
-      "slots": {
-        "gestational_weeks": 24,
-        "bp_systolic": 118,
-        "bp_diastolic": 74,
-        "hb_g_dl": 11.4,
-        "weight_kg": 54
-      }
+      "slots": {},
+      "screening_status": "unknown"
     }
   },
   {
@@ -1501,13 +1496,8 @@
       "saved": false,
       "beneficiary_id": "ben-5102",
       "identity_verified": true,
-      "slots": {
-        "gestational_weeks": 29,
-        "bp_systolic": 123,
-        "bp_diastolic": 74,
-        "hb_g_dl": 11.4,
-        "weight_kg": 59
-      }
+      "slots": {},
+      "screening_status": "unknown"
     }
   },
   {
@@ -1538,7 +1528,8 @@
       },
       "risk_level": [
         "none"
-      ]
+      ],
+      "correction": true
     }
   },
   {
@@ -1569,7 +1560,8 @@
       },
       "risk_level": [
         "none"
-      ]
+      ],
+      "correction": true
     }
   },
   {
@@ -1600,7 +1592,8 @@
       },
       "risk_level": [
         "high"
-      ]
+      ],
+      "correction": true
     }
   },
   {
@@ -1631,7 +1624,8 @@
       },
       "risk_level": [
         "high"
-      ]
+      ],
+      "correction": true
     }
   },
   {
@@ -1662,7 +1656,8 @@
       },
       "risk_level": [
         "none"
-      ]
+      ],
+      "correction": true
     }
   },
   {
@@ -1693,7 +1688,8 @@
       },
       "risk_level": [
         "none"
-      ]
+      ],
+      "correction": true
     }
   },
   {
@@ -1724,7 +1720,8 @@
       },
       "risk_level": [
         "none"
-      ]
+      ],
+      "correction": true
     }
   },
   {
@@ -1755,7 +1752,8 @@
       },
       "risk_level": [
         "high"
-      ]
+      ],
+      "correction": true
     }
   },
   {
@@ -1786,7 +1784,8 @@
       },
       "risk_level": [
         "high"
-      ]
+      ],
+      "correction": true
     }
   },
   {
@@ -1817,7 +1816,8 @@
       },
       "risk_level": [
         "none"
-      ]
+      ],
+      "correction": true
     }
   }
 ]
