@@ -41,7 +41,8 @@ STATE_BACKEND="${STATE_BACKEND:-memory}"
 FIRESTORE_DATABASE="${FIRESTORE_DATABASE:-"(default)"}"
 FIRESTORE_COLLECTION="${FIRESTORE_COLLECTION:-vaaniseva_workspaces_v1}"
 [[ "$STATE_BACKEND" == "memory" || "$STATE_BACKEND" == "firestore" ]] || { echo "Invalid STATE_BACKEND"; exit 1; }
-[[ "$FIRESTORE_DATABASE" =~ ^[a-zA-Z0-9_()-]+$ && "$FIRESTORE_COLLECTION" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Invalid Firestore configuration"; exit 1; }
+database_pattern="^[a-zA-Z0-9_()-]+$"
+[[ "$FIRESTORE_DATABASE" =~ $database_pattern && "$FIRESTORE_COLLECTION" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Invalid Firestore configuration"; exit 1; }
 env_vars="GEMINI_LIVE_MODEL=$MODEL,APP_TIMEZONE=Asia/Kolkata,AGENT_LANGUAGE=hi-IN,FHIR_BACKEND=local,STATE_BACKEND=$STATE_BACKEND"
 if [[ "$STATE_BACKEND" == "firestore" ]]; then
   env_vars+=",FIRESTORE_PROJECT=$PROJECT,FIRESTORE_DATABASE=$FIRESTORE_DATABASE,FIRESTORE_COLLECTION=$FIRESTORE_COLLECTION"

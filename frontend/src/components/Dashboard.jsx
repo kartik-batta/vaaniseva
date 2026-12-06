@@ -70,7 +70,7 @@ export default function Dashboard({ role = 'asha' }) {
       <section className="card">
         <h2>FHIR store</h2>
         <p>{Object.entries(d.fhir_counts).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'Empty'}</p>
-        {role === 'admin' && <button className="ghost" onClick={reset}>Reset demo data</button>}
+        {role === 'admin' && !d?.durable && <button className="ghost" onClick={reset}>Reset demo data</button>}
       </section>
     </div>
   )

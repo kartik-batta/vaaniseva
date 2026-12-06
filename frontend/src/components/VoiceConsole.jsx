@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { LiveSession, percentile } from '../lib/live.js'
 import ReadBack from './ReadBack.jsx'
+import { getWorkspace } from '../lib/access.js'
 
-const newVisitId = () => `visit-${Date.now().toString(36)}`
+const newVisitId = () => `visit-${crypto.randomUUID()}`
+const visitKey = () => `vaaniseva-current-visit-${getWorkspace()}`
+const initialVisit = () => sessionStorage.getItem(visitKey()) || newVisitId()
 
 export default function VoiceConsole() {
-  const [visitId, setVisitId] = useState(newVisitId)
+  const [visitId, setVisitId] = useState(initialVisit)
   const [status, setStatus] = useState('idle')
   const [log, setLog] = useState([])
   const [visit, setVisit] = useState(null)
@@ -27,6 +30,12 @@ export default function VoiceConsole() {
     fetch('/api/beneficiaries').then((r) => (r.ok ? r.json() : [])).then((x) => setHints(Array.isArray(x) ? x : [])).catch(() => {})
     return () => { session.current?.stop().catch(() => {}); session.current = null }
   }, [])
+  useEffect(() => {
+    sessionStorage.setItem(visitKey(), visitId)
+    let active = true
+    fetch(`/api/visits/${visitId}`).then(r => r.ok ? r.json() : null).then(v => { if (active && v) setVisit(v) }).catch(() => {})
+    return () => { active = false }
+  }, [visitId])
   useEffect(() => {
     logEnd.current?.scrollIntoView({ block: 'end' })
   }, [log])
@@ -106,7 +115,7 @@ export default function VoiceConsole() {
           <button className="ghost" onClick={newVisit}>New visit</button>
         </div>
         {['disconnected', 'error'].includes(status) && (
-          <p className="issue">No live connection. Use the Voice notes tab to record this visit offline; it syncs when the signal returns.</p>
+          <p className="issue">No live connection. Reconnect to check this visit before starting a replacement, or use Voice notes when the signal is weak.</p>
         )}
         <div className="hints">Try: {hints.map((h) => <span key={h.id}>{h.name} (MCP {h.mcp_card})</span>)}</div>
         <div className="log" role="log" aria-live="polite">

@@ -166,9 +166,9 @@ class Store:
                     from .persistence import Conflict
                     raise Conflict("Workspace changed; reopen before retrying")
         except BaseException:
-            self.restore_workspace(decode(before))
-            self._pending_events = None
             self.unavailable = True
+            self._pending_events = None
+            self.restore_workspace(decode(before))
             raise
         events, self._pending_events = self._pending_events, None
         for kind, payload in events:

@@ -59,7 +59,10 @@ class Workspace:
                 raise PersistenceError("Durability requires authenticated workspace")
             self.store.bind(durable, self.id, self.snapshot, self.restore)
             if record is not None:
-                self.restore(decode(record.payload))
+                try:
+                    self.restore(decode(record.payload))
+                except (KeyError, TypeError, ValueError, HTTPException) as exc:
+                    raise PersistenceError("Invalid stored workspace schema") from exc
                 self.store.version = record.version
                 for note in self.offline.notes.values():
                     if note["status"] == "processing":
@@ -236,7 +239,9 @@ async def beneficiaries() -> list[dict[str, Any]]:
 
 @app.get("/api/dashboard")
 async def dashboard() -> dict[str, Any]:
-    return current.get().store.dashboard()
+    result = current.get().store.dashboard()
+    result["durable"] = bool(current.get().store.repository)
+    return result
 
 
 @app.get("/api/visits/{visit_id}")
@@ -504,6 +509,7 @@ async def live(ws: WebSocket, visit: str, asha: str = "asha-demo-01", resume: st
             if bridge.resume_handle:
                 workspace.resume_handles[visit] = bridge.resume_handle
     except PersistenceError:
+        workspace.resume_handles.pop(visit, None)
         await ws.send_text(json.dumps({"type": "error", "message": "Workspace storage unavailable; reconnect and check the saved record."}))
         await ws.close(code=1013)
     except asyncio.TimeoutError:

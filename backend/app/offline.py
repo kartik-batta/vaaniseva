@@ -103,8 +103,10 @@ class OfflineNotes:
         with self.store.atomic():
             self.notes[note_id] = note
             router = self.get_router(visit_id, asha_id)
-        self.folder.mkdir(parents=True, exist_ok=True)
-        (self.folder / f"{note_id}.wav").write_bytes(wav)
+        if not self.store.repository:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            (self.folder / f"{note_id}.wav").write_bytes(wav)
+        # Durable mode processes the upload from memory and persists metadata only, never raw audio.
         try:
             data = await extract(wav, self.s, self.generate or default_generate(self.s))
         except Exception as exc:  # noqa: BLE001 - keep the note so it can be retried or entered by hand
@@ -143,7 +145,7 @@ class OfflineNotes:
             note["status"] = "saved"
         result = await router.confirm_by_tap(by, revision, on_saved=mark_saved)
         if result.get("ok"):
-            (self.folder / f"{note_id}.wav").unlink(missing_ok=True)  # raw audio deleted after confirmation
+            (self.folder / f"{note_id}.wav").unlink(missing_ok=True)  # local-only raw audio deleted after confirmation
         return {"result": result, "note": self.view(note)}
 
     def view(self, note: dict[str, Any]) -> dict[str, Any]:
