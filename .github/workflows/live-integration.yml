@@ -19,9 +19,9 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: "quick = typed tasks + scenarios (~11 sessions); full = everything (~40 sessions)"
+        description: "quick / full / strict (manual release acceptance; may use paid Gemini tokens)"
         type: choice
-        options: [quick, full]
+        options: [quick, full, strict]
         default: quick
       model:
         description: "Live model (empty = LIVE_MODEL variable, or the smoke test's pick in a full run)"
@@ -61,9 +61,10 @@ jobs:
     environment: gemini-live
     timeout-minutes: 45
     env:
+      RELEASE_PROFILE: ${{ github.event.inputs.profile == 'strict' && 'strict' || 'development' }}
       SUITES: >-
         ${{ github.event.inputs.suites
-            || ((github.event.inputs.profile == 'full' || contains(github.event.head_commit.message, '[live:full]'))
+            || (((github.event.inputs.profile == 'full' || github.event.inputs.profile == 'strict') || contains(github.event.head_commit.message, '[live:full]'))
                 && 'smoke,text,audio,scenarios,browser')
             || 'text,scenarios' }}
       APP_LOCAL_DEV: "true"
@@ -73,6 +74,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Initialize fresh evaluation evidence
+        run: |
+          rm -rf eval/results
+          mkdir -p eval/results
+          if [ "$RELEASE_PROFILE" = strict ] && [ "$SUITES" != "smoke,text,audio,scenarios,browser" ]; then
+            echo "::error::Strict profile does not permit partial suites"
+            exit 1
+          fi
 
       - uses: actions/setup-python@v5
         with:
@@ -158,37 +168,52 @@ jobs:
           curl -sf localhost:8000/api/health
 
       - name: Tasks, typed turns
+        id: typed
         if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'text') }}
         run: python eval/run_eval.py --mode text --label ci-text --gate 0.6
 
       - name: Tasks, spoken (clean TTS)
+        id: clean
         if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'audio') }}
         run: python eval/run_eval.py --mode audio --audio-dir eval/audio_tts --label ci-audio-clean --gate 0.4
 
       - name: Tasks, spoken with noise at 10 dB SNR
+        id: noisy
         if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'audio') }}
         run: python eval/run_eval.py --mode audio --snr 10 --audio-dir eval/audio_tts --label ci-audio-snr10
 
       - name: Scenarios (barge-in, emergency, offline note, Tamil newborn)
+        id: scenarios
         if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'scenarios') }}
         env:
-          STRICT: ${{ github.event.inputs.strict == 'true' && '--strict' || '' }}
+          STRICT: ${{ (github.event.inputs.strict == 'true' || github.event.inputs.profile == 'strict') && '--strict' || '' }}
         run: python eval/scenarios.py --audio-dir eval/audio_tts $STRICT
 
       - name: Browser end-to-end (fake microphone, real voice console)
+        id: browser
         if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'browser') }}
         run: python eval/browser_e2e.py --audio-dir eval/audio_tts --noise eval/noise/synthetic_courtyard.wav
 
       - name: Human recordings benchmark (eval/audio_human/<speaker>)
+        id: human
         if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'audio') && hashFiles('eval/audio_human/**/*.wav') != '' }}
         run: |
+          failed=0
           for dir in eval/audio_human/*/; do
             spk=$(basename "$dir")
             if ! printf '%s' "$spk" | grep -Eq '^[a-z0-9][a-z0-9-]{0,63}$'; then echo "skipping folder with unexpected name"; continue; fi
             python eval/make_noisy_set.py --audio-dir "$dir" --noise eval/noise/synthetic_courtyard.wav --snr 10
-            python eval/run_eval.py --mode audio --audio-dir "$dir" --label "ci-human-$spk-clean" || true
-            python eval/run_eval.py --mode audio --snr 10 --audio-dir "$dir" --label "ci-human-$spk-snr10" || true
+            python eval/run_eval.py --mode audio --audio-dir "$dir" --label "ci-human-$spk-clean" --source human --speaker "$spk" || failed=1
+            python eval/run_eval.py --mode audio --snr 10 --audio-dir "$dir" --label "ci-human-$spk-snr10" --source human --speaker "$spk" || failed=1
           done
+          if [ "$RELEASE_PROFILE" = strict ]; then exit "$failed"; fi
+
+      - name: Strict release evidence gate
+        if: ${{ always() && !cancelled() && env.RELEASE_PROFILE == 'strict' }}
+        env:
+          STEP_RESULTS: >-
+            {"typed":"${{ steps.typed.outcome }}","clean":"${{ steps.clean.outcome }}","noisy":"${{ steps.noisy.outcome }}","scenarios":"${{ steps.scenarios.outcome }}","browser":"${{ steps.browser.outcome }}","human":"${{ steps.human.outcome }}"}
+        run: python eval/release_gate.py --steps-json "$STEP_RESULTS"
 
       - name: Stop server
         if: always()

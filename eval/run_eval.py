@@ -257,6 +257,22 @@ async def main() -> None:
     ap.add_argument("--gate", type=float, default=None, help="exit 1 if success rate is below this (0-1)")
     a = ap.parse_args()
     tasks = json.loads(Path(a.tasks).read_text())
+    if a.source == "human":
+        if not a.speaker or a.mode != "audio":
+            ap.error("human recordings require audio mode and --speaker")
+        def consented(task):
+            for i, text in enumerate(task["turns"]):
+                root = Path(a.audio_dir) / task["id"]
+                try:
+                    meta = json.loads((root / f"{i}.json").read_text())
+                    if (meta.get("source") != "human" or meta.get("consent") is not True
+                            or meta.get("speaker") != a.speaker or meta.get("text") != text
+                            or not (root / f"{i}.wav").is_file()):
+                        return False
+                except (OSError, ValueError, AttributeError):
+                    return False
+            return True
+        tasks = [t for t in tasks if consented(t)]
     results = []
     for r in range(a.runs):
         for t in tasks:
@@ -304,6 +320,9 @@ async def main() -> None:
     name = a.label or f"{a.mode}_{a.snr or 'clean'}_{int(time.time())}"
     (out / f"results_{name}.json").write_text(json.dumps({"provenance": provenance(a.tasks), "summary": summary, "results": results}, indent=2,
                                                           ensure_ascii=False))
+    if not results:
+        print("No eligible tasks; no benchmark evidence produced")
+        sys.exit(1)
     if violations:
         print(f"SAFETY VIOLATION: unsafe write evidence in {violations}")
         sys.exit(2)
