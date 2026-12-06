@@ -20,8 +20,19 @@ from .persistence import PersistenceError
 PATH = re.compile(r"projects/[A-Za-z0-9_-]+/locations/[a-z0-9-]+/datasets/[A-Za-z0-9_-]+/fhirStores/[A-Za-z0-9_-]+")
 TYPES = {"Patient", "Practitioner", "Encounter", "Observation", "Condition"}
 TAG_SYSTEM = "https://vaaniseva.example/synthetic-workspace"
-# Base ABDM profiles only, not the full document/clinical/terminology conformance suite.
-ABDM = {t: fhir.NRCES + t for t in TYPES}
+# Explicit candidate mapping for the published ABDM 6.5.0 guide, not its preview successor.
+ABDM = {t: fhir.NRCES + t for t in TYPES if t != "Observation"}
+OBS_PROFILES = {"718-7": "Observation", "85354-9": "ObservationVitalSigns",
+                "8310-5": "ObservationVitalSigns", "9279-1": "ObservationVitalSigns",
+                "29463-7": "ObservationBodyMeasurement"}
+
+
+def profile_for(resource):
+    if resource["resourceType"] != "Observation":
+        return ABDM.get(resource["resourceType"])
+    code = next((c.get("code") for c in resource.get("code", {}).get("coding", []) if c.get("system") == fhir.LOINC), None)
+    profile = OBS_PROFILES.get(code)
+    return fhir.NRCES + profile if profile else None
 
 
 class PublicationError(PersistenceError):
@@ -89,8 +100,8 @@ def build_publication(workspace_id, visit, local_bundle, *, abdm=False):
         ref = resource_ref(r)
         r["id"] = mapping[ref].split("/")[1]
         r["meta"] = {"tag": [{"system": TAG_SYSTEM, "code": scoped("workspace-tag")}]}
-        if abdm:
-            r["meta"]["profile"] = [ABDM[r["resourceType"]]]
+        if abdm and (profile := profile_for(r)):
+            r["meta"]["profile"] = [profile]
         rewrite(r)
     bundle = {"resourceType": "Bundle", "id": scoped("Bundle/" + local_bundle["id"]),
               "type": "transaction", "timestamp": local_bundle["timestamp"],
@@ -177,7 +188,8 @@ class HealthcareClient:
     def __init__(self, store_path):
         require(bool(PATH.fullmatch(store_path)), "Invalid FHIR store path")
         self.store_path = store_path
-        self.base = "https://healthcare.googleapis.com/v1/" + store_path + "/fhir"
+        self.store_url = "https://healthcare.googleapis.com/v1/" + store_path
+        self.base = self.store_url + "/fhir"
         self.validation_base = "https://healthcare.googleapis.com/v1beta1/" + store_path + "/fhir"
 
     async def request(self, method, url, body=None, params=None, allow_missing=False):
@@ -207,6 +219,10 @@ class HealthcareClient:
             raise PublicationError("Healthcare API unavailable or outcome unknown; reconcile before retrying") from exc
 
     async def check_r4(self):
+        configuration = await self.request("GET", self.store_url)
+        require(configuration.get("version") == "R4" and configuration.get("enableUpdateCreate") is True
+                and not configuration.get("disableReferentialIntegrity") and not configuration.get("disableResourceVersioning"),
+                "Store requires R4, update-create, referential integrity and resource versioning")
         result = await self.request("GET", self.base + "/metadata")
         require(result.get("resourceType") == "CapabilityStatement" and result.get("fhirVersion") == "4.0.1",
                 "FHIR store must report R4 (4.0.1)")
@@ -244,6 +260,8 @@ async def reconcile(client, bundle):
     validate_graph(bundle)
     await client.check_r4()
     resources = [e["resource"] for e in bundle["entry"]]
+    coverage = {"explicit_profile_resources": sum(bool(r.get("meta", {}).get("profile")) for r in resources),
+                "base_only_resources": sum(not r.get("meta", {}).get("profile") for r in resources)}
     async def reads():
         return [await client.read(resource_ref(r)) for r in resources]
     observed = await reads()
@@ -251,13 +269,13 @@ async def reconcile(client, bundle):
         require(all(v is not None and same_resource(r, v) for r, v in zip(resources, observed)),
                 "Partial or mismatched cloud graph; administrator review required")
         warnings = sum([await client.validate(r) for r in resources])
-        return {"resource_count": len(resources), "reconciled": True, "validation_warnings": warnings}
+        return {"resource_count": len(resources), "reconciled": True, "validation_warnings": warnings, **coverage}
     warnings = sum([await client.validate(r) for r in resources])
     await client.execute(bundle)
     observed = await reads()
     require(all(v is not None and same_resource(r, v) for r, v in zip(resources, observed)),
             "Cloud transaction read-back mismatch; publication unverified")
-    return {"resource_count": len(resources), "reconciled": False, "validation_warnings": warnings}
+    return {"resource_count": len(resources), "reconciled": False, "validation_warnings": warnings, **coverage}
 
 
 async def publish_visit(workspace, visit_id, client, *, abdm=False):

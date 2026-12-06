@@ -67,7 +67,12 @@ def test_scoped_graph_is_stable_and_closed(bundle):
     assert {e["resource"]["resourceType"] for e in first["entry"]} >= {"Patient", "Practitioner", "Encounter", "Observation"}
     assert all("profile" not in e["resource"]["meta"] for e in first["entry"])
     profiled = cf.build_publication("a"*32, v, b, abdm=True)
-    assert all(e["resource"]["meta"]["profile"] == [cf.ABDM[e["resource"]["resourceType"]]] for e in profiled["entry"])
+    mapped = {c["code"]: e["resource"]["meta"].get("profile", []) for e in profiled["entry"]
+              for c in e["resource"].get("code", {}).get("coding", [])}
+    assert mapped["85354-9"] == [fhir.NRCES + "ObservationVitalSigns"]
+    assert mapped["29463-7"] == [fhir.NRCES + "ObservationBodyMeasurement"]
+    assert mapped["718-7"] == [fhir.NRCES + "Observation"]
+    assert mapped["49051-6"] == []
 
 
 def test_wrong_patient_and_missing_reference_block(bundle):
@@ -212,3 +217,43 @@ def test_publish_route_role_and_workspace_scope(monkeypatch, tmp_path):
     assert client.post("/api/login", json={"code": "admin-fixture"}).status_code == 200
     assert client.post("/api/visits/visit-a/publish").status_code == 404
     assert client.get("/api/visits/visit-a/publication").status_code == 404
+
+
+async def test_actual_store_configuration_must_match_r4_contract(monkeypatch):
+    c = cf.HealthcareClient(PATH)
+    config = {"version": "R4", "enableUpdateCreate": True}
+    async def response(method, url, *args, **kwargs):
+        if url.endswith("/metadata"):
+            return {"resourceType": "CapabilityStatement", "fhirVersion": "4.0.1"}
+        return config
+    monkeypatch.setattr(c, "request", response)
+    await c.check_r4()
+    config["disableReferentialIntegrity"] = True
+    with pytest.raises(cf.PublicationError):
+        await c.check_r4()
+
+
+def test_shell_syntax_and_deploy_only_with_existing_store(tmp_path):
+    import os
+    import subprocess
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    for script in ("cloud_run.sh", "setup_fhir_store.sh"):
+        subprocess.run(["bash", "-n", str(root / "deploy" / script)], check=True)
+    # Stub gcloud; no cloud credentials or commands leave the test process.
+    stub = tmp_path / "gcloud"
+    stub.write_text("#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\nif [[ \"$*\" == 'run services describe'* ]]; then echo https://fixture.run.app; fi\n")
+    stub.chmod(0o755)
+    calls = tmp_path / "calls.txt"
+    env = {**os.environ, "PATH": str(tmp_path) + ":" + os.environ["PATH"], "CALLS": str(calls),
+           "PROJECT": "demo-project", "DEPLOY_ONLY": "true", "FHIR_BACKEND": "gcp",
+           "FHIR_STORE_PATH": PATH, "STATE_BACKEND": "firestore", "ADMIN_SECRET": "fixture-admin",
+           "RUNTIME_SA": "runtime@demo-project.iam.gserviceaccount.com", "CREATE_FHIR_STORE": "false"}
+    subprocess.run(["bash", "deploy/cloud_run.sh"], cwd=root, env=env, check=True, capture_output=True)
+    commands = calls.read_text()
+    assert "FHIR_STORE_PATH=" + PATH in commands and "STATE_BACKEND=firestore" in commands
+    assert "--service-account runtime@demo-project.iam.gserviceaccount.com" in commands
+    assert "healthcare datasets create" not in commands and "services enable" not in commands
+    env["STATE_BACKEND"] = "memory"
+    assert subprocess.run(["bash", "deploy/cloud_run.sh"], cwd=root, env=env, capture_output=True).returncode != 0
