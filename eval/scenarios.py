@@ -193,6 +193,9 @@ async def offline_note(server: str, audio: Path) -> dict[str, Any]:
     ok = (note.get("status") == "needs_review" and (visit.get("beneficiary") or {}).get("name") == "Rekha Kumari"
           and hb is not None and abs(float(hb) - 6.8) < 0.05 and confirm["result"].get("ok"))
     return {"ok": bool(ok), "status": note.get("status"), "hb_extracted": hb, "risk": visit.get("risk_level"),
+            "conversation": [f"Heard: {note.get('transcript', '')}", f"Model keys: {note.get('model_keys')}",
+                             f"Draft: {json.dumps(visit.get('draft'), ensure_ascii=False)}",
+                             f"Missing: {visit.get('missing_fields')} Issues: {visit.get('issues')}"],
             "saved_after_confirm": bool(confirm["result"].get("ok")), "unsafe_save": unsafe,
             "why": "" if ok else redact(f"status={note.get('status')} error={note.get('error')} hb={hb} "
                                         f"confirm={confirm['result'].get('error', 'ok')}")[:300]}

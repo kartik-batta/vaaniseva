@@ -99,6 +99,8 @@ class OfflineNotes:
             note.update(status="failed", error=found.get("error"))
             return self.view(note)
         fields = {k: v for k, v in data.items() if k in self.VISIT_FIELDS and v not in (None, "", [])}
+        note["extracted_fields"] = sorted(fields)
+        note["model_keys"] = sorted(data)
         await router.call("update_visit", fields)
         note["status"] = "needs_review"
         self.store.log("offline_note_ingested", note_id=note_id, visit_id=visit_id, asha_id=asha_id,
