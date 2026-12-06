@@ -228,3 +228,12 @@ def record_followup(store, action_id, outcome, actor):
     row["status"] = "outcome recorded (mock)"
     store.log("followup_outcome_recorded", action_id=action_id, visit_id=visit["id"], by=actor, outcome=outcome)
     return row
+
+
+def public_view(item):
+    """Do not expose credentials, full destination or authorization configuration."""
+    return {k: item.get(k) for k in ("id", "source_sms_id", "visit_id", "revision", "kind", "phase",
+             "masked_recipient", "provider_status", "sid", "checks", "next_check_at",
+             "delivery_evidence", "at", "updated_at")}
+
+
