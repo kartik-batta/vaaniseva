@@ -232,7 +232,7 @@ async def main() -> int:
         try:
             res = await asyncio.wait_for(SCENARIOS[name](a.server, Path(a.audio_dir)), timeout=180)
         except Exception as exc:  # noqa: BLE001
-            res = {"ok": False, "why": f"error: {redact(exc)[:200]}"}
+            res = {"ok": False, "why": f"error: {type(exc).__name__}: {redact(exc)[:200]}"}
         res["seconds"] = round(time.perf_counter() - t0, 1)
         results[name] = res
         print(f"[{'PASS' if res['ok'] else 'FAIL'}] {name} {res.get('why', '')}")

@@ -152,7 +152,7 @@ async def main() -> None:
                 ok, why = grade(t, out)
                 ttfa = [x["first_audio_ms"] for x in out["timings"] if x.get("first_audio_ms")]
             except Exception as exc:  # noqa: BLE001
-                ok, why, ttfa = False, [f"error: {redact(exc)[:200]}"], []
+                ok, why, ttfa = False, [f"error: {type(exc).__name__}: {redact(exc)[:200]}"], []
             results.append({"run": r, "task": t["id"], "ok": ok, "why": why, "ttfa_ms": ttfa,
                             "safety_violation": safety_violation(t, out)})
             print(f"[{'PASS' if ok else 'FAIL'}] {t['id']} {'; '.join(why)}")
