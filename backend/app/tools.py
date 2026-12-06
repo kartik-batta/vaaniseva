@@ -191,6 +191,7 @@ class ToolRouter:
             "saved": self.saved_visit is not None,
             "confirmed_via": (self.saved_visit or {}).get("confirmed_via"),
             "bundle_id": (self.saved_visit or {}).get("bundle_id"),
+            "incentive": (self.saved_visit or {}).get("incentive"),
             **assessed,
         }
 
@@ -257,6 +258,7 @@ class ToolRouter:
                                               **{k: v for k, v in self.draft.items() if k != "beneficiary_id"}})
         registers = self.store.fan_out_registers(self.beneficiary, visit)
         incentive = self.store.add_incentive(self.asha_id, visit)
+        visit["incentive"] = {"id": incentive["id"], "amount_rs": incentive["amount_rs"]}
         visit["actions"] += [f"FHIR bundle saved ({len(refs)} resources)",
                              *[f"Queued to {r['target']}" for r in registers],
                              f"Incentive logged: Rs {incentive['amount_rs']}"]

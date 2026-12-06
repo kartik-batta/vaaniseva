@@ -15,9 +15,9 @@ on:
         required: false
         default: ""
       suites:
-        description: "Comma-separated: smoke,text,audio,scenarios"
+        description: "Comma-separated: smoke,text,audio,scenarios,browser"
         required: false
-        default: "smoke,text,audio,scenarios"
+        default: "smoke,text,audio,scenarios,browser"
       strict:
         description: "Fail the job when any behaviour scenario fails"
         type: boolean
@@ -42,9 +42,9 @@ jobs:
     environment: gemini-live
     timeout-minutes: 45
     env:
-      SUITES: ${{ github.event.inputs.suites || 'smoke,text,audio,scenarios' }}
+      SUITES: ${{ github.event.inputs.suites || 'smoke,text,audio,scenarios,browser' }}
       DATA_DIR: /tmp/vaaniseva-data
-      FRONTEND_DIST: /nonexistent
+      FRONTEND_DIST: ${{ github.workspace }}/frontend/dist
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,10 +56,18 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
       - name: Install
         run: |
-          pip install -r backend/requirements-dev.txt
+          pip install -r backend/requirements-dev.txt playwright
           sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng > /dev/null
+          python -m playwright install --with-deps chromium > /dev/null
+          cd frontend && npm ci --no-audit --no-fund && npm run build
 
       - name: Check the secret exists (value never printed)
         env:
@@ -137,6 +145,10 @@ jobs:
         env:
           STRICT: ${{ github.event.inputs.strict == 'true' && '--strict' || '' }}
         run: python eval/scenarios.py --audio-dir eval/audio_tts $STRICT
+
+      - name: Browser end-to-end (fake microphone, real voice console)
+        if: ${{ !cancelled() && steps.server.outcome == 'success' && contains(env.SUITES, 'browser') }}
+        run: python eval/browser_e2e.py --audio-dir eval/audio_tts --noise eval/noise/synthetic_courtyard.wav
 
       - name: Stop server
         if: always()

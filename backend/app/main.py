@@ -67,6 +67,17 @@ def fhir_search(rtype: str, patient: str | None = None) -> list[dict[str, Any]]:
     return store.fhir.search(rtype, patient)
 
 
+@app.get("/api/incentives")
+def incentives(visit: str | None = None) -> list[dict[str, Any]]:
+    return [i for i in store.incentives if visit is None or i["visit_id"] == visit]
+
+
+@app.get("/api/metrics")
+def metrics(limit: int = 200) -> list[dict[str, Any]]:
+    """Per-turn latency metrics reported by browsers (also appended to metrics.jsonl)."""
+    return list(store.turn_metrics)[-limit:]
+
+
 @app.get("/api/audit")
 def audit(limit: int = 100) -> list[dict[str, Any]]:
     return store.audit[-limit:]
