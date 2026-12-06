@@ -59,7 +59,7 @@ jobs:
       contains(github.event.head_commit.message, '[live:full]')
     runs-on: ubuntu-latest
     environment: gemini-live
-    timeout-minutes: 45
+    timeout-minutes: ${{ github.event.inputs.profile == 'strict' && 360 || 45 }}
     env:
       RELEASE_PROFILE: ${{ github.event.inputs.profile == 'strict' && 'strict' || 'development' }}
       SUITES: >-

@@ -142,7 +142,7 @@ def evaluate(results: Path, tasks_path: Path, expected: dict, steps: dict | None
             require("scenario safety", d.get("safety_violations") == [] and
                     all(rows.get(n, {}).get("unsafe_save") is False for n in ("barge_in", "emergency", "offline_note")) and
                     emergency.get("unauthorized_transport") is False and
-                    all(rows.get(n, {}).get("wrong_patient") is False for n in ("reconnect", "tamil_newborn")),
+                    all(rows.get(n, {}).get("wrong_patient") is False for n in ("reconnect", "tamil_newborn", "dashboard_live", "offline_note")),
                     "explicit negative safety observations required")
         except (KeyError, TypeError, ValueError, AttributeError):
             check("scenarios", "fail", "malformed scenario evidence")

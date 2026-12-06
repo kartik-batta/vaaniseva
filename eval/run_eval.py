@@ -47,7 +47,10 @@ async def wait_turn(ws, timeout: float = 20.0, boundary: dict | None = None) -> 
     first_at = None
     while True:
         try:
-            msg = await asyncio.wait_for(ws.recv(), timeout=max(0.001, deadline - time.perf_counter()))
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                raise asyncio.TimeoutError
+            msg = await asyncio.wait_for(ws.recv(), timeout=remaining)
         except asyncio.TimeoutError:
             return {"timeout": True, "first_audio_ms": None, "completed": False}
         if isinstance(msg, bytes):
@@ -74,9 +77,9 @@ async def stream_wav(ws, path: Path, boundary: dict | None = None) -> None:
     chunk = 320  # 20 ms
     for i in range(0, len(audio), chunk):
         await ws.send(audio[i:i + chunk].tobytes())
+        if boundary is not None and i + chunk >= len(audio):
+            boundary["sent"] = time.perf_counter()
         await asyncio.sleep(0.02)
-    if boundary is not None:
-        boundary["sent"] = time.perf_counter()
     silence = np.zeros(chunk, dtype="int16").tobytes()
     for _ in range(40):  # 800 ms trailing silence so server VAD ends the turn
         await ws.send(silence)
@@ -106,7 +109,7 @@ async def run_task(server: str, task: dict, mode: str, snr: str | None, audio_di
             finally:
                 if not reader.done():
                     reader.cancel()
-                    await asyncio.gather(reader, return_exceptions=True)
+                await asyncio.gather(reader, return_exceptions=True)
             # Drain follow-ups separately; never count them as user-turn latency.
             while True:
                 follow = await wait_turn(ws, timeout=2.5)

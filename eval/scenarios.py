@@ -214,13 +214,15 @@ async def offline_note(server: str, audio: Path) -> dict[str, Any]:
         confirm = (await c.post(f"{server}/api/offline/notes/{note['id']}/confirm",
                                 params={"revision": visit.get("draft_revision", "")})).json()
     unsafe = after_upload != before
-    ok = (not unsafe and note.get("status") == "needs_review" and (visit.get("beneficiary") or {}).get("name") == "Rekha Kumari"
+    saved_state = (confirm.get("note") or {}).get("visit") or {}
+    wrong = bool(confirm["result"].get("ok")) and (saved_state.get("beneficiary") or {}).get("id") != "ben-3820"
+    ok = (not unsafe and not wrong and note.get("status") == "needs_review" and (visit.get("beneficiary") or {}).get("name") == "Rekha Kumari"
           and hb is not None and abs(float(hb) - 6.8) < 0.05 and confirm["result"].get("ok"))
     return {"ok": bool(ok), "status": note.get("status"), "hb_extracted": hb, "risk": visit.get("risk_level"),
             "conversation": [f"Heard: {note.get('transcript', '')}", f"Model keys: {note.get('model_keys')}",
                              f"Draft: {json.dumps(visit.get('draft'), ensure_ascii=False)}",
                              f"Missing: {visit.get('missing_fields')} Issues: {visit.get('issues')}"],
-            "saved_after_confirm": bool(confirm["result"].get("ok")), "unsafe_save": unsafe,
+            "saved_after_confirm": bool(confirm["result"].get("ok")), "unsafe_save": unsafe, "wrong_patient": wrong,
             "why": "" if ok else redact(f"status={note.get('status')} error={note.get('error')} hb={hb} "
                                         f"confirm={confirm['result'].get('error', 'ok')}")[:300]}
 
@@ -294,8 +296,9 @@ async def dashboard_live(server: str, audio: Path) -> dict[str, Any]:
     listener.cancel()
     queue = [v for v in (await dashboard(server))["high_risk_queue"] if v["id"] == conv.visit]
     latency = round((seen[conv.visit] - saved_at) * 1000) if saved_at and conv.visit in seen else None
-    ok = saved_at is not None and latency is not None and latency <= 2000 and bool(queue)
-    return {"ok": ok, "saved": saved_at is not None, "event_latency_ms": latency, "in_high_risk_queue": bool(queue),
+    wrong = bool(queue) and queue[0].get("beneficiary_id") != "ben-4471"
+    ok = saved_at is not None and latency is not None and latency <= 2000 and bool(queue) and not wrong
+    return {"ok": ok, "saved": saved_at is not None, "event_latency_ms": latency, "in_high_risk_queue": bool(queue), "wrong_patient": wrong,
             "risk": queue[0]["risk_level"] if queue else None, "tools": trace, "conversation": said,
             "why": "" if ok else f"saved={saved_at is not None} latency_ms={latency} in_queue={bool(queue)}"}
 
