@@ -149,3 +149,25 @@ async def test_offline_revision_required_and_stale_review_refused(router):
     assert not router.store.visits
     assert (await router.confirm_by_tap("asha-1", router.state()["draft_revision"]))["ok"]
     assert router.saved_visit["confirmed_via"].startswith("screen tap")
+
+
+async def test_partial_identity_transcript_does_not_verify(router):
+    router.on_user_text("Priya Devi MCP 4471", final=False)
+    result = await router.call("get_beneficiary_history", {"query": "Priya Devi MCP 4471"})
+    assert result["ok"] and not result["identity_verified"]
+    assert not (await router.call("update_visit", {"weight_kg": 60}))["ok"]
+    router.on_user_text(" nahi MCP 5102", final=True)
+    assert not (await router.call("get_beneficiary_history", {"query": "Priya Devi MCP 4471"}))["ok"]
+
+
+async def test_long_negative_transcript_cannot_be_truncated_into_permission(router):
+    await fill(router)
+    await complete_readback(router)
+    router.on_user_text("do not save " + "x" * 500 + " confirm save")
+    assert not (await save(router))["ok"]
+
+
+async def test_long_identity_transcript_fails_closed(router):
+    router.on_user_text("Meena Kumari MCP 5102 " + "x" * 1600 + " Priya Devi MCP 4471")
+    result = await router.call("get_beneficiary_history", {"query": "Priya Devi MCP 4471"})
+    assert result["ok"] and not result["identity_verified"]

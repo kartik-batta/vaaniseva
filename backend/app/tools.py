@@ -135,6 +135,7 @@ class ToolRouter:
         self.identity_verified = False
         self.identity_turn = ""
         self.identity_input_complete = False
+        self.identity_overflow = False
         self.user_transcript_complete = False
         self.call_lock = asyncio.Lock()
 
@@ -142,7 +143,12 @@ class ToolRouter:
     def on_user_text(self, text: str, final: bool = True) -> None:
         if text and self.identity_input_complete:
             self.identity_turn = ""
-        self.identity_turn = (self.identity_turn + text)[-1500:]
+            self.identity_overflow = False
+        if len(self.identity_turn) + len(text) > 1500:
+            self.identity_overflow = True
+            self.identity_turn = ""
+        elif not self.identity_overflow:
+            self.identity_turn += text
         self.identity_input_complete = final
         if text.strip() and self.confirmation.phase == "readback":
             self.invalidate_readback()
@@ -150,7 +156,10 @@ class ToolRouter:
             if text.strip() and self.user_transcript_complete:
                 self.invalidate_readback()
                 return
-            self.user_text_since_update = (self.user_text_since_update + text)[-400:]
+            if len(self.user_text_since_update) + len(text) > 400:
+                self.invalidate_readback()
+                return
+            self.user_text_since_update += text
             self.user_transcript_complete = final
 
     def invalidate_readback(self) -> None:
@@ -175,6 +184,7 @@ class ToolRouter:
             self.invalidate_readback()
         self.identity_turn = ""
         self.identity_input_complete = False
+        self.identity_overflow = False
 
     def user_confirmed(self) -> bool:
         return (self.confirmation.phase == "awaiting_confirmation"
@@ -219,7 +229,7 @@ class ToolRouter:
                 result = await handler(**args)
             except TypeError as exc:
                 result = {"ok": False, "error": f"bad arguments for {name}: {exc}"}
-        if result.get("ok"):  # cache successes only, so a refused call can succeed once conditions change
+        if result.get("ok") and name not in {"get_beneficiary_history", "begin_readback", "update_visit", "save_visit"}:
             self.recent_calls[key] = (now, result)
         self.store.log("tool_call", visit_id=self.visit_id, tool=name, args=args, ok=result.get("ok", False))
         return result
@@ -286,7 +296,8 @@ class ToolRouter:
             self.changed_revision()
         # Model tool arguments alone never establish identity; use the observed ASHA text.
         verified = identity_matches(self.store.beneficiaries.values(), self.identity_turn, require_both=True)
-        if len(verified) == 1 and verified[0]["id"] == b["id"]:
+        if (self.identity_input_complete and not self.identity_overflow
+                and len(verified) == 1 and verified[0]["id"] == b["id"]):
             if not self.identity_verified:
                 self.changed_revision()
             self.identity_verified = True
@@ -349,7 +360,8 @@ class ToolRouter:
         if confirmed is not True or not (self.user_confirmed() or self.tap_confirmed_by):
             return {"ok": False, "error": "Not saved: complete the exact read-back and wait for explicit save permission."}
         confirmed_revision = self.revision_token()
-        confirmation_text = f"tap by {self.tap_confirmed_by}" if self.tap_confirmed_by else self.user_text_since_update
+        confirmed_by_tap = bool(self.tap_confirmed_by)
+        confirmation_text = f"tap by {self.tap_confirmed_by}" if confirmed_by_tap else self.user_text_since_update
         bundle = fhir.build_visit_bundle(self.beneficiary, self.draft, self.visit_type, st["risk_flags"],
                                          self.asha_id)
         refs = await self.store.fhir.transaction(bundle)
@@ -359,7 +371,7 @@ class ToolRouter:
                  "slots": dict(self.draft), "risk_level": st["risk_level"], "risk_flags": st["risk_flags"],
                  "bundle_id": bundle["id"], "encounter_id": encounter_id, "saved_at": fhir.now_iso(),
                  "asha_id": self.asha_id, "cost_rs": round(self.cost_rs, 2), "actions": [],
-                 "confirmed_via": "screen tap (offline note)" if self.tap_confirmed_by else "voice",
+                 "confirmed_via": "screen tap (offline note)" if confirmed_by_tap else "voice",
                  "confirmed_revision": confirmed_revision}
         self.saved_visit = visit
         self.confirmation.invalidate()

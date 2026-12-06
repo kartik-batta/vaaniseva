@@ -13,7 +13,7 @@
 
 ## The 4-minute script
 
-Speak numbers as English digits ("sixty", "one-fifty"). Hindi *saath* (60) is sometimes heard as *saat* (7) or 67. The range check blocks 7 kg, but a plausible wrong value can only be caught by listening to the read-back.
+Speak numbers as English digits ("sixty", "one-fifty"). Hindi *saath* (60) is sometimes heard as *saat* (7) or 67. The range check blocks 7 kg, but a plausible wrong value still requires the worker to verify the exact read-back. On the VS-26 candidate, wait for the complete canonical read-back and say an explicit save command. Validate this new behavior on the release candidate before demo day.
 
 | Time | Say or do | What the judges see |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ Speak numbers as English digits ("sixty", "one-fifty"). Hindi *saath* (60) is so
 | 1:15 | While the agent reads back, cut in: "Ruko, BP one-fifty by hundred tha." | Agent stops at once (about 0.4 s in CI); BP turns 150/100 |
 | 1:40 | "Haan, sahi hai, save karo." | **Saved after spoken confirmation**; latency and ₹ meters |
 | 1:55 | Agent books the PHC referral and sends the SMS | Actions list; ANM dashboard shows the high-risk visit |
-| 2:30 | Switch to Tamil / Tanglish, new visit: "Lakshmi baby visit, MCP 7730. Ezhu naal, weight 2400 grams, temperature 36.9, paal nalla kudikkudhu." Then "Aamaa, sari." | Newborn record saved |
+| 2:30 | Switch to Tamil / Tanglish, new visit: "Lakshmi baby visit, MCP 7730. Ezhu naal, weight 2400 grams, temperature 36.9, paal nalla kudikkudhu." Then "Aamaa, sari, save pannunga." | Newborn record saved |
 | 3:10 | Voice notes tab: explain the offline path; show a saved note waiting for confirmation | Draft, not saved until tapped |
 | 3:30 | Results (below), cost per visit, close | — |
 
