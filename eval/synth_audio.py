@@ -67,6 +67,31 @@ def gemini_tts(client, model: str, text: str, language: str) -> np.ndarray:
     return resample(pcm, rate)
 
 
+def gemini_tts_retry(client, model: str, text: str, language: str, budget: dict) -> np.ndarray:
+    """Retry quota (429) and empty responses with backoff, within a shared wait budget (seconds)."""
+    import time
+
+    delay = 8.0
+    for attempt in range(6):
+        try:
+            return gemini_tts(client, model, text, language)
+        except Exception as exc:  # noqa: BLE001
+            msg = str(exc)
+            quota = "429" in msg or "RESOURCE_EXHAUSTED" in msg
+            empty = "NoneType" in msg or "parts" in msg
+            if (not quota and not empty) or attempt == 5:
+                raise
+            hint = re.search(r"retry\D{0,20}?(\d+(?:\.\d+)?)s", msg, re.IGNORECASE)
+            wait = min(float(hint.group(1)) + 1 if hint else delay, 65.0)
+            if budget["left"] < wait:
+                raise
+            budget["left"] -= wait
+            print(f"    waiting {wait:.0f}s ({'quota' if quota else 'empty response'}), budget left {budget['left']:.0f}s")
+            time.sleep(wait)
+            delay = min(delay * 2, 60.0)
+    raise RuntimeError("unreachable")
+
+
 def espeak_tts(text: str, language: str) -> np.ndarray:
     exe = shutil.which("espeak-ng") or shutil.which("espeak")
     if not exe:
@@ -103,6 +128,8 @@ def main() -> None:
     print(f"TTS engine: {engine}")
 
     silence = np.zeros(int(16000 * 0.6), dtype="float32")
+    budget = {"left": float(os.getenv("TTS_MAX_WAIT", "480"))}
+    fallbacks = 0
     for t in tasks:
         folder = out / t["id"]
         folder.mkdir(parents=True, exist_ok=True)
@@ -110,11 +137,12 @@ def main() -> None:
         for i, text in enumerate(t["turns"]):
             used = engine
             try:
-                audio = gemini_tts(client, model, text, t.get("language", "hinglish")) if model \
+                audio = gemini_tts_retry(client, model, text, t.get("language", "hinglish"), budget) if model \
                     else espeak_tts(text, t.get("language", "hinglish"))
             except Exception as exc:  # noqa: BLE001 - fall back per clip so one failure does not stop CI
                 print(f"  {t['id']}/{i}: {engine} failed ({redact(exc)[:120]}), using espeak-ng")
                 audio, used = espeak_tts(text, t.get("language", "hinglish")), "espeak-ng"
+                fallbacks += 1
             audio = 0.9 * audio / max(1e-6, float(np.abs(audio).max()))
             sf.write(folder / f"{i}.wav", audio, 16000, subtype="PCM_16")
             (folder / f"{i}.json").write_text(json.dumps({"source": f"tts:{used}", "text": text}, ensure_ascii=False))
@@ -122,6 +150,13 @@ def main() -> None:
         note = np.concatenate([c for clip in clips for c in (clip, silence)])
         sf.write(out / f"offline_note_{t['id']}.wav", note, 16000, subtype="PCM_16")
         print(f"  {t['id']}: {len(clips)} turns")
+    marker = out / ".complete"
+    if model and fallbacks == 0:
+        marker.write_text(engine)  # every clip came from the same Gemini TTS model: safe to cache
+        print(f"All clips made with {engine}")
+    else:
+        marker.unlink(missing_ok=True)
+        print(f"{fallbacks} clip(s) fell back to espeak-ng; audio will not be cached")
 
 
 if __name__ == "__main__":

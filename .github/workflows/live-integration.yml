@@ -71,12 +71,29 @@ jobs:
           fi
           echo "GEMINI_API_KEY is set (${#GEMINI_API_KEY} characters)."
 
-      - name: Make synthetic test audio and noise
+      - name: Restore cached test audio
+        id: tts-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: eval/audio_tts
+          key: tts-${{ hashFiles('eval/tasks/sample_tasks.json', 'eval/synth_audio.py') }}
+
+      - name: Make synthetic test audio
+        if: ${{ hashFiles('eval/audio_tts/.complete') == '' }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python eval/synth_audio.py --out eval/audio_tts
+
+      - name: Cache test audio (only when every clip came from Gemini TTS)
+        if: ${{ steps.tts-cache.outputs.cache-hit != 'true' && hashFiles('eval/audio_tts/.complete') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: eval/audio_tts
+          key: tts-${{ hashFiles('eval/tasks/sample_tasks.json', 'eval/synth_audio.py') }}
+
+      - name: Make noise and noisy copies
         run: |
           python eval/make_noise.py --out eval/noise/synthetic_courtyard.wav
-          python eval/synth_audio.py --out eval/audio_tts
           python eval/make_noisy_set.py --audio-dir eval/audio_tts --noise eval/noise/synthetic_courtyard.wav --snr 10
 
       - name: Smoke test candidate models
@@ -91,23 +108,7 @@ jobs:
       - name: Choose model
         env:
           REQUESTED: ${{ github.event.inputs.model }}
-        run: |
-          python - <<'EOF'
-          import glob, json, os, re
-          requested = os.environ.get("REQUESTED", "").strip()
-          if requested and not re.fullmatch(r"[A-Za-z0-9._-]{3,80}", requested):
-              raise SystemExit("invalid model name")
-          model = requested
-          if not model:
-              files = sorted(glob.glob("eval/results/smoke_*.json"))
-              working = [r["model"] for r in json.load(open(files[-1])) if r.get("works")] if files else []
-              if not working:
-                  raise SystemExit("No Live model worked with this key; see the smoke test output above.")
-              model = working[0]
-          with open(os.environ["GITHUB_ENV"], "a") as fh:
-              fh.write(f"GEMINI_LIVE_MODEL={model}\n")
-          print(f"Using {model}")
-          EOF
+        run: python eval/choose_model.py
 
       - name: Start server
         id: server

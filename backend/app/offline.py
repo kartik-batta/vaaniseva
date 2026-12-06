@@ -26,9 +26,11 @@ She may speak Hindi, Hinglish, Tamil, Tanglish or another Indian language, with 
 
 Return JSON only:
 - transcript: what she said, in the script she used
-- beneficiary_query: the mother's or baby's name, or the MCP card number, exactly as said
+- beneficiary_query: ONLY the MCP card number if she said one (digits, e.g. "3820"), otherwise only the name.
+  No other words.
 - visit_type: "anc" for a pregnancy visit, "hbnc" for a newborn visit
 - every visit field she clearly stated. If she corrected a value, use the corrected one.
+  Hindi numbers that sound alike: saat = 7, saath = 60, sattar = 70; chhappan = 56.
   Leave out anything she did not say. Never guess.
 """
 
