@@ -134,15 +134,22 @@ class ToolRouter:
         self.confirmation = Confirmation()
         self.identity_verified = False
         self.identity_turn = ""
+        self.identity_input_complete = False
         self.user_transcript_complete = False
         self.call_lock = asyncio.Lock()
 
     # ------------------------------------------------------------ transcripts
     def on_user_text(self, text: str, final: bool = True) -> None:
+        if text and self.identity_input_complete:
+            self.identity_turn = ""
         self.identity_turn = (self.identity_turn + text)[-1500:]
+        self.identity_input_complete = final
         if text.strip() and self.confirmation.phase == "readback":
             self.invalidate_readback()
         elif self.confirmation.phase == "awaiting_confirmation":
+            if text.strip() and self.user_transcript_complete:
+                self.invalidate_readback()
+                return
             self.user_text_since_update = (self.user_text_since_update + text)[-400:]
             self.user_transcript_complete = final
 
@@ -167,6 +174,7 @@ class ToolRouter:
             # The model answered without saving: do not carry permission to a later turn.
             self.invalidate_readback()
         self.identity_turn = ""
+        self.identity_input_complete = False
 
     def user_confirmed(self) -> bool:
         return (self.confirmation.phase == "awaiting_confirmation"
@@ -305,9 +313,11 @@ class ToolRouter:
         fields.pop("visit_type", None)
         allowed = next(d for d in declarations() if d.name == "update_visit").parameters.properties
         if any(k not in allowed for k in fields):
+            self.invalidate_readback()
             return {"ok": False, "error": "Unknown or protected visit field."}
         # Never allow non-finite values or incorrect JSON types into the record.
         if any(v is not None and not valid_field(allowed[k], v) for k, v in fields.items()):
+            self.invalidate_readback()
             return {"ok": False, "error": "Invalid field type or enum; repeat the measurement."}
         changed = {k: v for k, v in fields.items() if v is not None}
         actual = {k: v for k, v in changed.items() if k not in self.draft or self.draft[k] != v}
