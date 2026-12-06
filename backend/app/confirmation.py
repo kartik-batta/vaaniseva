@@ -55,11 +55,23 @@ def spoken_confirmation(text: str) -> bool:
     }
 
 
+def transport_confirmation(text: str) -> bool:
+    # Separate permission for a simulated transport request, never a generic yes.
+    return normalize(text) in {
+        "confirm 102 transport", "request 102 transport", "haan 102 ambulance bulao abhi",
+        "haan 102 ambulance bulao", "102 ambulance bulao", "aamaa 102 ambulance koopidunga",
+        normalize("हाँ 102 एम्बुलेंस बुलाओ"), normalize("102 ஆம்புலன்ஸ் அழைக்கவும்"),
+    }
+
+
 def valid_field(schema: Any, value: Any) -> bool:
     t = str(schema.type).split(".")[-1]
     if t in {"NUMBER", "INTEGER"}:
-        return (type(value) in {int, float} and math.isfinite(value)
-                and (t != "INTEGER" or float(value).is_integer()))
+        try:
+            return (type(value) in {int, float} and math.isfinite(value)
+                    and (t != "INTEGER" or float(value).is_integer()))
+        except OverflowError:
+            return False
     if t == "BOOLEAN":
         return type(value) is bool
     if t == "STRING":

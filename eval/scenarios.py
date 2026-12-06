@@ -235,7 +235,7 @@ async def tamil_newborn(server: str, audio: Path) -> dict[str, Any]:
 
 
 VISIT_TURNS = ["Priya Devi, MCP 4471.",
-               "Saatwa mahina, BP 150 by 100, Hb saat point do, weight chhappan kilo, pair mein sujan hai."]
+               "Saatwa mahina, BP 150 by 100, Hb saat point do, weight chhappan kilo, pair mein sujan hai. Koi aur danger sign nahi."]
 
 
 async def reconnect(server: str, audio: Path) -> dict[str, Any]:
@@ -250,6 +250,8 @@ async def reconnect(server: str, audio: Path) -> dict[str, Any]:
     # the `async with` exit closed the socket abruptly, like a dropped network
     async with Conversation(server, visit=first.visit, resume=handle) as conv2:
         kept = (conv2.ready.get("visit") or {}).get("draft") or {}
+        await conv2.say_text("Please read back the complete record again.")
+        await conv2.settle(quiet_s=4)
         await conv2.say_text("Haan, sab sahi hai, save karo.")
         await conv2.settle(quiet_s=4)
         st = await conv2.state()

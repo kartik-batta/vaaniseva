@@ -34,9 +34,9 @@ def fake_generate(payload, calls=None):
     return generate
 
 
-PRIYA = {"transcript": "Priya Devi, MCP 4471, BP 150 by 100 ...", "beneficiary_query": "4471", "visit_type": "anc",
+PRIYA = {"transcript": "Priya Devi, MCP 4471, BP 150 by 100, no danger signs ...", "beneficiary_query": "4471", "visit_type": "anc",
          "gestational_weeks": 30, "bp_systolic": 150, "bp_diastolic": 100, "hb_g_dl": 7.2, "weight_kg": 56,
-         "oedema": True}
+         "oedema": True, "danger_signs": []}
 
 
 @pytest.fixture
@@ -119,7 +119,7 @@ async def test_tanglish_newborn_visit_saves_with_tamil_confirmation(tmp_path):
     r = await identify(router, "Lakshmi", "7730")
     assert r["visit_type"] == "hbnc"
     r = await router.call("update_visit", {"newborn_age_days": 7, "newborn_weight_g": 2400, "temperature_c": 36.9,
-                                           "breastfeeding_ok": True})
+                                           "breastfeeding_ok": True, "newborn_danger_signs": []})
     assert r["complete"] and r["risk_level"] == "moderate"
     await complete_readback(router)
     router.on_user_text("aamaa, sari, save pannunga")
@@ -132,7 +132,7 @@ async def test_tamil_refusal_blocks_save(tmp_path):
     router = ToolRouter(Store(tmp_path), visit_id="hbnc-2")
     await identify(router, "Lakshmi", "7730")
     await router.call("update_visit", {"newborn_age_days": 7, "newborn_weight_g": 2400, "temperature_c": 36.9,
-                                       "breastfeeding_ok": True})
+                                       "breastfeeding_ok": True, "newborn_danger_signs": []})
     await complete_readback(router)
     router.on_user_text("sari... illa, wait")
     assert not (await router.call("save_visit", {"confirmed": True}))["ok"]

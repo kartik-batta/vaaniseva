@@ -19,4 +19,4 @@ def test_bundle_has_expected_resources_and_codes():
 
 def test_appointment_priority():
     a = fhir.build_appointment("p", "e", "PHC", "today", "x")
-    assert a["priority"] == 1 and a["status"] == "booked"
+    assert a["priority"] == 1 and a["status"] == "proposed"

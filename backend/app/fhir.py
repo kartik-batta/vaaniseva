@@ -114,7 +114,7 @@ def build_visit_bundle(beneficiary: dict[str, Any], slots: dict[str, Any], visit
             "severity": {"text": flag["severity"]},
             "code": {"text": flag["message"]},
             "subject": _ref("Patient", pid), "encounter": _ref("Encounter", enc_id), "recordedDate": when,
-            "note": [{"text": f"Rule: {flag['basis']}"}],
+            "note": [{"text": f"Prototype screening rule ({flag.get('ruleset_version', 'unversioned')}): {flag['basis']}; clinician review pending"}],
         })
 
     return {
@@ -133,7 +133,7 @@ def build_appointment(patient_id: str, encounter_id: str, facility: str, urgency
     start = start.replace(minute=30 if start.minute >= 30 else 0, second=0, microsecond=0)
     return {
         "resourceType": "Appointment", "id": new_id(), "meta": {"profile": [NRCES + "Appointment"]},
-        "status": "booked",
+        "status": "proposed",
         "serviceType": [{"text": "Antenatal / newborn referral"}],
         "reasonCode": [{"text": reason}],
         "priority": 1 if urgency == "today" else 3 if urgency == "within_24h" else 5,
@@ -150,7 +150,7 @@ def build_appointment(patient_id: str, encounter_id: str, facility: str, urgency
 def build_transport_request(patient_id: str, reason: str) -> dict[str, Any]:
     return {
         "resourceType": "ServiceRequest", "id": new_id(), "meta": {"profile": [NRCES + "ServiceRequest"]},
-        "status": "active", "intent": "order", "priority": "stat",
+        "status": "draft", "intent": "proposal", "priority": "stat",
         "code": {"text": "Emergency patient transport (102)"},
         "subject": _ref("Patient", patient_id), "authoredOn": now_iso(),
         "reasonCode": [{"text": reason}],
@@ -159,8 +159,8 @@ def build_transport_request(patient_id: str, reason: str) -> dict[str, Any]:
 
 def build_communication(patient_id: str, text: str, language: str) -> dict[str, Any]:
     return {
-        "resourceType": "Communication", "id": new_id(), "status": "completed",
+        "resourceType": "Communication", "id": new_id(), "status": "preparation",
         "medium": [{"text": "SMS"}], "language": language,
-        "subject": _ref("Patient", patient_id), "sent": now_iso(),
+        "subject": _ref("Patient", patient_id),
         "payload": [{"contentString": text}],
     }

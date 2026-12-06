@@ -188,14 +188,14 @@ class Store:
 
     def send_sms(self, beneficiary: dict[str, Any], text: str) -> dict[str, Any]:
         item = {"id": new_id(), "channel": "sms", "to": beneficiary["phone"], "text": text,
-                "beneficiary_id": beneficiary["id"], "status": "sent (mock)", "at": now_iso()}
+                "beneficiary_id": beneficiary["id"], "status": "queued (mock)", "at": now_iso()}
         self.outbox.append(item)
         return item
 
     def schedule_followup(self, beneficiary: dict[str, Any], hours: int, purpose: str) -> dict[str, Any]:
         due = (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat(timespec="minutes")
         item = {"id": new_id(), "channel": "voice_followup", "beneficiary_id": beneficiary["id"],
-                "due": due, "purpose": purpose, "status": "scheduled", "at": now_iso()}
+                "due": due, "purpose": purpose, "status": "scheduled (mock)", "at": now_iso()}
         self.outbox.append(item)
         return item
 

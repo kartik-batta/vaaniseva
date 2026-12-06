@@ -16,7 +16,7 @@ def router(tmp_path):
 async def fill(router):
     await identify(router)
     result = await router.call("update_visit", {"gestational_weeks": 34, "bp_systolic": 150,
-                                                "bp_diastolic": 100, "hb_g_dl": 7.2, "weight_kg": 60})
+                                                "bp_diastolic": 100, "hb_g_dl": 7.2, "weight_kg": 60, "danger_signs": []})
     assert result["complete"]
 
 

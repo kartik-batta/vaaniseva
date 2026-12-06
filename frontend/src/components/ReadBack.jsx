@@ -41,7 +41,7 @@ export default function ReadBack({ visit, changed }) {
           <h2>{visit.beneficiary.name}</h2>
           <div className="muted">MCP {visit.beneficiary.mcp_card} · {visit.beneficiary.village} · {visit.visit_type === 'anc' ? 'Antenatal visit' : 'Newborn visit'}</div>
         </div>
-        <span className={`pill risk-${visit.risk_level}`}>{visit.risk_level === 'none' ? 'No flags' : `${visit.risk_level} risk`}</span>
+        <span className={`pill risk-${visit.risk_level}`}>{visit.risk_level === 'none' ? (visit.screening_status === 'unknown' || !visit.complete ? 'Assessment incomplete' : 'No recorded flags') : `${visit.risk_level} risk`}</span>
       </div>
       <table className="fields">
         <tbody>
@@ -50,6 +50,7 @@ export default function ReadBack({ visit, changed }) {
           ))}
         </tbody>
       </table>
+      {visit.unassessed_fields?.length > 0 && <p className="muted">Not assessed: {visit.unassessed_fields.join(", ").replaceAll("_", " ")}</p>}
       {visit.missing_fields?.length > 0 && <p className="missing">Still needed: {visit.missing_fields.join(', ').replaceAll('_', ' ')}</p>}
       {visit.issues?.map((i) => <p key={i} className="issue">Check: {i}</p>)}
       {visit.risk_flags?.length > 0 && (
