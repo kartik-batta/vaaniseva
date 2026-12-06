@@ -13,13 +13,21 @@ The **Live integration (Gemini)** workflow runs VaaniSeva against the real Gemin
 
 Never paste the key into an issue, pull request, chat, commit or workflow file.
 
-## Running it
+## Running it (and what it costs)
 
-- **Manually:** go to **Actions → Live integration (Gemini) → Run workflow**. Optional inputs:
-    - `model`: skip the smoke test's choice
-    - `suites`: any of `smoke,text,audio,scenarios`
-    - `strict`: fail the job on any scenario miss
-- **Automatically:** on every push to `main` that touches `backend/app/`, `eval/` or the workflow.
+Every Live session uses Gemini tokens, so the workflow runs only when asked.
+
+| How | Profile | Roughly |
+| --- | --- | --- |
+| **Actions → Live integration (Gemini) → Run workflow**, profile `quick` (default) | Typed tasks + the 6 behaviour scenarios, on the pinned model | 11 Live sessions, ~10 min |
+| Same, profile `full` | Model smoke test + typed + spoken (clean and 10 dB) + scenarios + browser checks + human recordings | 40+ Live sessions, ~25 min |
+| Merge a PR whose title contains `[live]` | quick | as above |
+| Merge a PR whose title contains `[live:full]` | full | as above |
+| Any other merge to `main` | **does not run** | 0 |
+
+- **Pinned model:** the quick profile uses the `LIVE_MODEL` variable (default `gemini-3.8-live`) and skips the model smoke test. Only the full profile, or an explicit `model` input, probes models.
+- **Suggested habit:** use `[live]` in the PR title for changes to `backend/app/` prompts, tools or rules. Run `full` before demo day, and after changing models or audio handling.
+- **Advanced:** the `suites` input overrides the profile, e.g. `text` only, or `browser` only.
 
 ## What it checks
 
