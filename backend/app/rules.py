@@ -10,6 +10,7 @@ escalates and books; a medical officer makes every clinical decision.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -20,10 +21,13 @@ HEARD_AS = {
                   17: " (satrah = 17 is likely sattar = 70; ask her to repeat the weight)"},
 }
 
+RULESET_VERSION = "prototype-vs27-1"
+RULESET_REVIEW_STATUS = "clinician_review_pending"
+
 SEVERITY_ORDER = {"none": 0, "moderate": 1, "high": 2, "emergency": 3}
 
-ANC_REQUIRED = ["beneficiary_id", "gestational_weeks", "bp_systolic", "bp_diastolic", "hb_g_dl", "weight_kg"]
-HBNC_REQUIRED = ["beneficiary_id", "newborn_age_days", "newborn_weight_g", "temperature_c", "breastfeeding_ok"]
+ANC_REQUIRED = ["beneficiary_id", "gestational_weeks", "bp_systolic", "bp_diastolic", "hb_g_dl", "weight_kg", "danger_signs"]
+HBNC_REQUIRED = ["beneficiary_id", "newborn_age_days", "newborn_weight_g", "temperature_c", "breastfeeding_ok", "newborn_danger_signs"]
 
 RANGES: dict[str, tuple[float, float]] = {
     "gestational_weeks": (4, 42),
@@ -67,6 +71,7 @@ class Flag:
     severity: str  # moderate | high | emergency
     message: str
     basis: str
+    ruleset_version: str = RULESET_VERSION
 
 
 @dataclass
@@ -74,6 +79,8 @@ class Assessment:
     missing: list[str] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
     flags: list[Flag] = field(default_factory=list)
+    screening_status: str = "unknown"
+    unassessed_fields: list[str] = field(default_factory=list)
 
     @property
     def risk_level(self) -> str:
@@ -94,22 +101,44 @@ class Assessment:
             "risk_level": self.risk_level,
             "risk_flags": [asdict(f) for f in self.flags],
             "complete": self.complete,
+            "screening_status": self.screening_status,
+            "unassessed_fields": self.unassessed_fields,
+            "ruleset_version": RULESET_VERSION,
+            "ruleset_review_status": RULESET_REVIEW_STATUS,
         }
 
 
 def _num(v: Any) -> float | None:
-    if v is None or isinstance(v, bool):
+    if type(v) not in (int, float):
         return None
     try:
-        return float(v)
-    except (TypeError, ValueError):
+        value = float(v)
+        return value if math.isfinite(value) else None
+    except (OverflowError, ValueError):
         return None
 
 
 def validate(slots: dict[str, Any], visit_type: str) -> tuple[list[str], list[str]]:
+    if visit_type not in {"anc", "hbnc"}:
+        return [], ["Unknown visit type"]
     required = ANC_REQUIRED if visit_type == "anc" else HBNC_REQUIRED
-    missing = [k for k in required if slots.get(k) in (None, "", [])]
+    missing = [k for k in required if slots.get(k) is None or slots.get(k) == ""]
     issues: list[str] = []
+    for key in ("oedema", "breastfeeding_ok"):
+        if key in slots and slots[key] is not None and type(slots[key]) is not bool:
+            issues.append(f"{key} must be a boolean")
+    for key, allowed in (("danger_signs", MATERNAL_DANGER_SIGNS),
+                         ("newborn_danger_signs", NEWBORN_DANGER_SIGNS)):
+        if key in slots and slots[key] is not None:
+            value = slots[key]
+            if not isinstance(value, list) or any(not isinstance(s, str) or s not in allowed for s in value):
+                issues.append(f"{key} contains an invalid danger sign")
+    for key in ("ifa_tablets_given", "newborn_age_days", "resp_rate"):
+        value = slots.get(key)
+        if value is not None and (_num(value) is None or not _num(value).is_integer()):
+            issues.append(f"{key} must be an integer")
+    if slots.get("td_dose") is not None and slots["td_dose"] not in ("TD1", "TD2", "booster", "none"):
+        issues.append("td_dose is invalid")
     for key, (lo, hi) in RANGES.items():
         if key not in slots or slots[key] in (None, ""):
             continue
@@ -125,12 +154,17 @@ def validate(slots: dict[str, Any], visit_type: str) -> tuple[list[str], list[st
     return missing, issues
 
 
+def reported_signs(value: Any, allowed: dict) -> set[str]:
+    # Preserve valid reported danger signs even if another element is invalid.
+    return {s for s in value if isinstance(s, str) and s in allowed} if isinstance(value, list) else set()
+
+
 def assess_anc(slots: dict[str, Any], history: list[dict[str, Any]] | None = None) -> list[Flag]:
     flags: list[Flag] = []
     s, d = _num(slots.get("bp_systolic")), _num(slots.get("bp_diastolic"))
     hb = _num(slots.get("hb_g_dl"))
-    signs = set(slots.get("danger_signs") or [])
-    oedema = bool(slots.get("oedema"))
+    signs = reported_signs(slots.get("danger_signs"), MATERNAL_DANGER_SIGNS)
+    oedema = slots.get("oedema") is True
 
     hypertensive = s is not None and d is not None and (s >= 140 or d >= 90)
     severe_bp = s is not None and d is not None and (s >= 160 or d >= 110)
@@ -186,7 +220,7 @@ def assess_hbnc(slots: dict[str, Any]) -> list[Flag]:
         flags.append(Flag("fast_breathing", "high", f"Respiratory rate {rr:g}/min", "RR >= 60/min"))
     if slots.get("breastfeeding_ok") is False:
         flags.append(Flag("feeding_problem", "high", "Breastfeeding not going well", "Feeding problem"))
-    for sign in sorted(set(slots.get("newborn_danger_signs") or [])):
+    for sign in sorted(reported_signs(slots.get("newborn_danger_signs"), NEWBORN_DANGER_SIGNS)):
         if sign in NEWBORN_DANGER_SIGNS:
             sev, label = NEWBORN_DANGER_SIGNS[sign]
             flags.append(Flag(f"nb_{sign}", sev, label, "Newborn danger sign (HBNC)"))
@@ -195,5 +229,15 @@ def assess_hbnc(slots: dict[str, Any]) -> list[Flag]:
 
 def assess(slots: dict[str, Any], visit_type: str, history: list[dict[str, Any]] | None = None) -> Assessment:
     missing, issues = validate(slots, visit_type)
-    flags = assess_anc(slots, history) if visit_type == "anc" else assess_hbnc(slots)
-    return Assessment(missing=missing, issues=issues, flags=flags)
+    flags = assess_anc(slots, history) if visit_type == "anc" else assess_hbnc(slots) if visit_type == "hbnc" else []
+    key = "danger_signs" if visit_type == "anc" else "newborn_danger_signs"
+    allowed = MATERNAL_DANGER_SIGNS if visit_type == "anc" else NEWBORN_DANGER_SIGNS
+    signs = slots.get(key)
+    screened = isinstance(signs, list) and all(isinstance(s, str) and s in allowed for s in signs)
+    optional = ["oedema"] if visit_type == "anc" else ["resp_rate"]
+    unknown = [k for k in optional if slots.get(k) is None]
+    if not screened:
+        unknown.insert(0, key)
+    return Assessment(missing=missing, issues=issues, flags=flags,
+                      screening_status=("reported_present" if signs else "reported_none") if screened else "unknown",
+                      unassessed_fields=unknown)

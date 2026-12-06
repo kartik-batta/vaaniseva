@@ -215,7 +215,11 @@ async def follow_up(visit_id: str, name: str, args: dict[str, Any]) -> dict[str,
     if name not in ToolRouter.FOLLOW_UP_TOOLS:
         raise HTTPException(400, f"{name} is not a follow-up action")
     router = routers[visit_id]
-    return {"result": await router.call(name, args), "visit": router.state()}
+    if name == "request_transport":
+        result = await router.request_transport_by_tap(args.get("revision", ""))
+    else:
+        result = await router.call(name, args)
+    return {"result": result, "visit": router.state()}
 
 
 class SimCall(BaseModel):

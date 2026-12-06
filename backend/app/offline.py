@@ -31,7 +31,7 @@ Return JSON only:
 - visit_type: "anc" for a pregnancy visit, "hbnc" for a newborn visit
 - every visit field she clearly stated. If she corrected a value, use the corrected one.
   Hindi numbers that sound alike: saat = 7, saath = 60, sattar = 70; chhappan = 56.
-  Use null for every field she did not say. Never guess.
+  Use null for every field she did not say. Never guess. For danger_signs or newborn_danger_signs, return [] only if she explicitly reports none.
 """
 
 Generate = Callable[..., Awaitable[Any]]
@@ -103,7 +103,7 @@ class OfflineNotes:
         if not found.get("ok") or not found.get("identity_verified"):
             note.update(status="failed", error=found.get("error") or "Repeat the beneficiary name and MCP card in the note.")
             return self.view(note)
-        fields = {k: v for k, v in data.items() if k in self.VISIT_FIELDS and v not in (None, "", [])}
+        fields = {k: v for k, v in data.items() if k in self.VISIT_FIELDS and v is not None and v != ""}
         note["extracted_fields"] = sorted(fields)
         note["model_keys"] = sorted(data)
         updated = await router.call("update_visit", fields)

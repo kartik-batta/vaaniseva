@@ -10,28 +10,24 @@ import asyncio
 import hashlib
 import json
 import time
-from datetime import datetime
 from typing import Any
 
 from google.genai import types
 
 from . import fhir, rules
 from .store import Store
-from .confirmation import Confirmation, identity_matches, identity_conflict, spoken_confirmation, valid_field
+from .confirmation import Confirmation, identity_matches, identity_conflict, spoken_confirmation, valid_field, transport_confirmation
 
 MATERNAL_SIGNS = sorted(rules.MATERNAL_DANGER_SIGNS)
 NEWBORN_SIGNS = sorted(rules.NEWBORN_DANGER_SIGNS)
 
 SMS_TEMPLATES = {
-    ("referral", "hi"): "VaaniSeva: {name} ji, aapki jaanch ke liye {facility} mein {when} ka samay tay hai. "
-                        "Kripya zaroor jaayein. Khoon behna, tez sir dard ya jhatke ho to turant 108 par call karein.",
-    ("referral", "ta"): "VaaniSeva: {name}, {facility}-il {when} sandhippu pathivu seyyappattullathu. "
-                        "Avasara nilaiyil 108-ai azhaikkavum.",
-    ("referral", "en"): "VaaniSeva: {name}, your check-up at {facility} is booked for {when}. "
-                        "In an emergency call 108.",
-    ("anc_reminder", "hi"): "VaaniSeva: {name} ji, aapki agli ANC jaanch jald hai. IFA goli roz lein.",
-    ("anc_reminder", "ta"): "VaaniSeva: {name}, ungal adutha ANC parisodhanai viraivil. IFA maathirai dhinamum edungal.",
-    ("anc_reminder", "en"): "VaaniSeva: {name}, your next ANC check is due soon. Take IFA tablets daily.",
+    ("referral", "hi"): "DEMO: {name} ji, {facility} mein jaanch ke liye referral ka sujhav hai. Samay ki pushti nahi hui.",
+    ("referral", "ta"): "DEMO: {name}, {facility}-il parisodhanai parindurai. Neram urudhi seyyappadavillai.",
+    ("referral", "en"): "DEMO: {name}, referral to {facility} is proposed; appointment not confirmed.",
+    ("anc_reminder", "hi"): "DEMO: {name} ji, apni agli ANC jaanch ka samay health worker se poochhein.",
+    ("anc_reminder", "ta"): "DEMO: {name}, adutha ANC parisodhanai nerathai health worker-idam kelungal.",
+    ("anc_reminder", "en"): "DEMO: {name}, ask your health worker about your next ANC check.",
 }
 
 
@@ -63,7 +59,7 @@ def declarations(behavior: str | None = None) -> list[types.FunctionDeclaration]
                 "hb_g_dl": _s("NUMBER", "Haemoglobin g/dL, e.g. 'saat point do' = 7.2"),
                 "weight_kg": _s("NUMBER", "Mother's weight in kg"),
                 "oedema": _s("BOOLEAN", "Swelling of feet/face (pair mein sujan)"),
-                "danger_signs": types.Schema(type="ARRAY", description="Maternal danger signs reported",
+                "danger_signs": types.Schema(type="ARRAY", description="Explicitly reported maternal danger signs; [] ONLY when ASHA confirms none; omit if unknown",
                                              items=types.Schema(type="STRING", enum=MATERNAL_SIGNS)),
                 "ifa_tablets_given": _s("INTEGER", "IFA tablets given this visit"),
                 "td_dose": _s("STRING", "Tetanus-diphtheria dose given", enum=["TD1", "TD2", "booster", "none"]),
@@ -72,7 +68,7 @@ def declarations(behavior: str | None = None) -> list[types.FunctionDeclaration]
                 "temperature_c": _s("NUMBER", "Newborn temperature in Celsius"),
                 "resp_rate": _s("INTEGER", "Newborn breaths per minute"),
                 "breastfeeding_ok": _s("BOOLEAN", "Is breastfeeding going well"),
-                "newborn_danger_signs": types.Schema(type="ARRAY", description="Newborn danger signs reported",
+                "newborn_danger_signs": types.Schema(type="ARRAY", description="Explicitly reported newborn danger signs; [] ONLY when ASHA confirms none; omit if unknown",
                                                      items=types.Schema(type="STRING", enum=NEWBORN_SIGNS)),
                 "notes": _s("STRING", "Short free-text note in English"),
             }), **beh),
@@ -89,7 +85,7 @@ def declarations(behavior: str | None = None) -> list[types.FunctionDeclaration]
                             ["confirmed"]), **beh),
         types.FunctionDeclaration(
             name="book_referral",
-            description="Book a facility appointment for a saved visit with high or emergency risk flags.",
+            description="Create a SIMULATED referral proposal for a saved high or emergency risk visit; not a confirmed booking.",
             parameters=_obj({
                 "facility": _s("STRING", "Where to refer", enum=["PHC", "CHC", "District Hospital"]),
                 "urgency": _s("STRING", "How soon", enum=["today", "within_24h", "routine"]),
@@ -97,11 +93,11 @@ def declarations(behavior: str | None = None) -> list[types.FunctionDeclaration]
             }, ["facility", "urgency", "reason"]), **beh),
         types.FunctionDeclaration(
             name="request_transport",
-            description="Request 102 ambulance transport. Use for emergency flags after the ASHA agrees.",
+            description="Create a SIMULATED 102 request for high/emergency risk after explicit transport-specific permission in the current completed user turn. Never claim dispatch.",
             parameters=_obj({"reason": _s("STRING", "Short reason in English")}, ["reason"]), **beh),
         types.FunctionDeclaration(
             name="notify_beneficiary",
-            description="Send a templated SMS to the mother and schedule a follow-up call.",
+            description="Queue a SIMULATED SMS and follow-up; referral message requires an existing referral proposal.",
             parameters=_obj({
                 "message_type": _s("STRING", "Template", enum=["referral", "anc_reminder"]),
                 "language": _s("STRING", "Mother's language", enum=["hi", "ta", "en"]),
@@ -138,6 +134,9 @@ class ToolRouter:
         self.identity_overflow = False
         self.user_transcript_complete = False
         self.call_lock = asyncio.Lock()
+        self.transport_revision: str | None = None
+        self.transport_results: dict[str, Any] = {}
+        self.notification_results: dict[str, Any] = {}
 
     # ------------------------------------------------------------ transcripts
     def on_user_text(self, text: str, final: bool = True) -> None:
@@ -150,6 +149,9 @@ class ToolRouter:
         elif not self.identity_overflow:
             self.identity_turn += text
         self.identity_input_complete = final
+        self.transport_revision = None
+        if final and not self.identity_overflow and transport_confirmation(self.identity_turn):
+            self.transport_revision = self.revision_token()
         if text.strip() and self.confirmation.phase == "readback":
             self.invalidate_readback()
         elif self.confirmation.phase == "awaiting_confirmation":
@@ -185,6 +187,7 @@ class ToolRouter:
         self.identity_turn = ""
         self.identity_input_complete = False
         self.identity_overflow = False
+        self.transport_revision = None
 
     def user_confirmed(self) -> bool:
         return (self.confirmation.phase == "awaiting_confirmation"
@@ -199,6 +202,7 @@ class ToolRouter:
 
     def changed_revision(self) -> None:
         self.confirmation.revision_number += 1
+        self.transport_revision = None
         self.invalidate_readback()
 
     async def _t_begin_readback(self) -> dict[str, Any]:
@@ -284,6 +288,9 @@ class ToolRouter:
             self.beneficiary = None
             self.identity_verified = False
             self.draft = {}
+            self.alerted_emergency = False
+            self.transport_results.clear()
+            self.notification_results.clear()
             self.changed_revision()
             return {"ok": False, "error": "No beneficiary uniquely matched; repeat name and MCP card together."}
         b = candidates[0]
@@ -293,6 +300,8 @@ class ToolRouter:
             self.identity_verified = False
             self.alerted_emergency = False
             self.recent_calls.clear()
+            self.transport_results.clear()
+            self.notification_results.clear()
             self.changed_revision()
         # Model tool arguments alone never establish identity; use the observed ASHA text.
         verified = identity_matches(self.store.beneficiaries.values(), self.identity_turn, require_both=True)
@@ -322,6 +331,11 @@ class ToolRouter:
         if fields.get("visit_type", expected_type) != expected_type:
             return {"ok": False, "error": "Visit type does not match the verified beneficiary."}
         fields.pop("visit_type", None)
+        cross_type = ({"newborn_age_days", "newborn_weight_g", "temperature_c", "resp_rate", "breastfeeding_ok", "newborn_danger_signs"}
+                      if expected_type == "anc" else {"gestational_weeks", "bp_systolic", "bp_diastolic", "hb_g_dl", "weight_kg", "oedema", "danger_signs", "ifa_tablets_given", "td_dose"})
+        if any(k in cross_type and v is not None for k, v in fields.items()):
+            self.invalidate_readback()
+            return {"ok": False, "error": "Fields belong to a different visit type."}
         allowed = next(d for d in declarations() if d.name == "update_visit").parameters.properties
         if any(k not in allowed for k in fields):
             self.invalidate_readback()
@@ -345,8 +359,8 @@ class ToolRouter:
                     else f"Ask only for: {', '.join(st['missing_fields'] + st['issues'])}.")
         if st["risk_level"] == "emergency":
             guidance = ("EMERGENCY signs present. The ANM has been alerted. Tell the ASHA calmly to arrange urgent "
-                        "care now and ask 'Kya main 102 ambulance bulaun?'. When she says yes, CALL request_transport "
-                        "immediately. Do not say the ambulance is on its way until request_transport returns ok. "
+                        "care now. If the ASHA wants the simulated 102 workflow, ask her to say 'confirm 102 transport'. "
+                        "Never claim that a real ambulance has been requested or dispatched. "
                         + guidance)
         return {"ok": True, "updated": list(actual), "deduplicated": not bool(actual), **st, "next_step": guidance}
 
@@ -372,7 +386,10 @@ class ToolRouter:
                  "bundle_id": bundle["id"], "encounter_id": encounter_id, "saved_at": fhir.now_iso(),
                  "asha_id": self.asha_id, "cost_rs": round(self.cost_rs, 2), "actions": [],
                  "confirmed_via": "screen tap (offline note)" if confirmed_by_tap else "voice",
-                 "confirmed_revision": confirmed_revision}
+                 "confirmed_revision": confirmed_revision,
+                 "ruleset_version": rules.RULESET_VERSION,
+                 "ruleset_review_status": rules.RULESET_REVIEW_STATUS,
+                 "screening_status": st["screening_status"], "unassessed_fields": st["unassessed_fields"]}
         self.saved_visit = visit
         self.confirmation.invalidate()
         self.store.visits.append(visit)
@@ -384,67 +401,116 @@ class ToolRouter:
         visit["actions"] += [f"FHIR bundle saved ({len(refs)} resources)",
                              *[f"Queued to {r['target']}" for r in registers],
                              f"Incentive logged: Rs {incentive['amount_rs']}"]
-        if st["risk_level"] in ("high", "emergency"):
+        if st["risk_level"] in ("high", "emergency") and not (st["risk_level"] == "emergency" and self.alerted_emergency):
             self.store.add_alert(self.beneficiary, st["risk_level"],
                                  "; ".join(f["message"] for f in st["risk_flags"]), self.asha_id)
         self.store.log("visit_saved", visit_id=self.visit_id, beneficiary_id=self.beneficiary["id"],
                        risk=st["risk_level"], bundle_id=bundle["id"],
-                       confirmation=confirmation_text[-80:], revision=confirmed_revision)
+                       confirmation=confirmation_text[-80:], revision=confirmed_revision, ruleset_version=rules.RULESET_VERSION)
         self.store.publish("visit_saved", {"visit": visit})
-        nxt = ("High-risk: book a referral now, then send the SMS." if st["risk_level"] in ("high", "emergency")
-               else "Tell the ASHA the visit is saved. Offer an ANC reminder SMS.")
+        nxt = ("High-risk: offer a simulated referral proposal, then a simulated SMS. Urgent care must not wait." if st["risk_level"] in ("high", "emergency")
+               else "Tell the ASHA the visit is saved. For ANC only, offer a simulated reminder SMS.")
         return {"ok": True, "saved": True, "fhir_resources": len(refs), "risk_level": st["risk_level"],
                 "risk_flags": st["risk_flags"], "next_step": nxt}
 
     def _require_saved(self) -> dict[str, Any] | None:
-        if not self.saved_visit:
-            return {"ok": False, "error": "Save the visit first (read back and get confirmation)."}
+        if not self.saved_visit or not self.identity_verified or not self.beneficiary or self.saved_visit["beneficiary_id"] != self.beneficiary["id"]:
+            return {"ok": False, "error": "Save the verified visit first (read back and get confirmation)."}
         return None
+
+    def _action_reason(self) -> str:
+        flags = self.state()["risk_flags"]
+        return "; ".join(f["message"] for f in flags if f["severity"] in {"high", "emergency"})
 
     async def _t_book_referral(self, facility: str, urgency: str, reason: str) -> dict[str, Any]:
         if (err := self._require_saved()):
             return err
+        risk = self.saved_visit["risk_level"]
+        if risk not in {"high", "emergency"}:
+            return {"ok": False, "error": "Referral proposal requires a saved high/emergency risk visit."}
+        if facility not in ("PHC", "CHC", "District Hospital") or urgency not in ("today", "within_24h"):
+            return {"ok": False, "error": "Invalid facility or urgency for a high-risk referral."}
+        if risk == "emergency" and urgency != "today":
+            return {"ok": False, "error": "Emergency: arrange urgent care now, not a delayed referral."}
+        if existing := self.saved_visit.get("referral"):
+            if (existing["facility"], existing["urgency"]) != (facility, urgency):
+                return {"ok": False, "error": "Referral proposal already exists; supervisor amendment required."}
+            return {"ok": True, "deduplicated": True, "simulated": True, **existing}
         appt = fhir.build_appointment(self.beneficiary["id"], self.saved_visit["encounter_id"], facility, urgency,
-                                      reason)
+                                      self._action_reason())
         ref = await self.store.fhir.create(appt)
-        self.saved_visit["referral"] = {"facility": facility, "start": appt["start"], "urgency": urgency}
-        self.saved_visit["actions"].append(f"Referral booked: {facility}, {appt['start'][:16].replace('T', ' ')}")
-        self.store.publish("action", {"visit_id": self.visit_id, "action": "referral", "ref": ref})
-        return {"ok": True, "appointment": ref, "facility": facility, "start": appt["start"]}
+        proposal = {"appointment": ref, "facility": facility, "start": appt["start"], "urgency": urgency,
+                    "status": "proposed (mock)"}
+        self.saved_visit["referral"] = proposal
+        self.saved_visit["actions"].append(f"Simulated referral proposed: {facility} (not booked)")
+        self.store.publish("action", {"visit_id": self.visit_id, "action": "referral", "ref": ref, "simulated": True})
+        return {"ok": True, "simulated": True, **proposal}
+
+    async def request_transport_by_tap(self, revision: str) -> dict[str, Any]:
+        """Explicit offline review-screen action, bound to the saved revision."""
+        async with self.call_lock:
+            if (not self.saved_visit or self.saved_visit.get("confirmed_via") != "screen tap (offline note)"
+                    or revision != self.revision_token()):
+                return {"ok": False, "error": "Review the exact saved offline record before authorizing transport."}
+            return await self._transport(authorized=True, via="offline screen")
 
     async def _t_request_transport(self, reason: str) -> dict[str, Any]:
+        authorized = (self.transport_revision == self.revision_token() and self.identity_input_complete
+                      and transport_confirmation(self.identity_turn))
+        self.transport_revision = None
+        return await self._transport(authorized=authorized, via="explicit voice/text")
+
+    async def _transport(self, authorized: bool, via: str) -> dict[str, Any]:
         if not self.beneficiary or not self.identity_verified:
             return {"ok": False, "error": "Verify the beneficiary first."}
         if self.state()["risk_level"] not in ("high", "emergency"):
-            return {"ok": False, "error": "Transport is only requested for high-risk or emergency flags."}
+            return {"ok": False, "error": "Transport requires high/emergency risk flags."}
+        if self.transport_results:
+            return {"ok": True, "deduplicated": True, **self.transport_results}
+        if not authorized:
+            return {"ok": False, "error": "Ask for explicit transport permission: confirm 102 transport."}
+        reason = self._action_reason()
         sr = fhir.build_transport_request(self.beneficiary["id"], reason)
         ref = await self.store.fhir.create(sr)
         item = self.store.dispatch_102(self.beneficiary, reason)
+        result = {"simulated": True, "status": "requested (mock)", "service_request": ref,
+                  "dispatch_id": item["id"], "pickup": item["pickup"]}
+        self.transport_results = result
         if self.saved_visit:
-            self.saved_visit["actions"].append("102 transport requested")
-        self.store.publish("action", {"visit_id": self.visit_id, "action": "transport", "ref": ref})
-        return {"ok": True, "service_request": ref, "dispatch_id": item["id"], "pickup": item["pickup"]}
+            self.saved_visit["actions"].append("Simulated 102 request (no ambulance dispatched)")
+        self.store.log("transport_authorized", visit_id=self.visit_id, beneficiary_id=self.beneficiary["id"],
+                       revision=self.revision_token(), via=via, simulated=True)
+        self.store.publish("action", {"visit_id": self.visit_id, "action": "transport", "ref": ref, "simulated": True})
+        return {"ok": True, **result}
 
     async def _t_notify_beneficiary(self, message_type: str, language: str | None = None) -> dict[str, Any]:
         if (err := self._require_saved()):
             return err
         lang = language or self.beneficiary.get("language", "hi")
+        if message_type not in ("referral", "anc_reminder") or lang not in ("hi", "ta", "en"):
+            return {"ok": False, "error": "Unknown notification template or language."}
         ref = self.saved_visit.get("referral") or {}
-        when = "jald"
-        if ref.get("start"):
-            when = datetime.fromisoformat(ref["start"]).strftime("%d %b, %I:%M %p")
-        template = SMS_TEMPLATES.get((message_type, lang)) or SMS_TEMPLATES[(message_type, "en")]
-        text = template.format(name=self.beneficiary["name"].split()[0], facility=ref.get("facility", "PHC"),
-                               when=when)
+        if message_type == "referral" and not ref:
+            return {"ok": False, "error": "Create a referral proposal before a referral notification."}
+        if message_type == "anc_reminder" and (self.visit_type != "anc" or self.saved_visit["risk_level"] in ("high", "emergency")):
+            return {"ok": False, "error": "Routine ANC reminder is not appropriate for this visit."}
+        if message_type in self.notification_results:
+            return {"ok": True, "deduplicated": True, **self.notification_results[message_type]}
+        text = SMS_TEMPLATES[(message_type, lang)].format(name=self.beneficiary["name"].split()[0],
+                                                         facility=ref.get("facility", "PHC"))
+        await self.store.fhir.create(fhir.build_communication(self.beneficiary["id"], text, lang))
         sms = self.store.send_sms(self.beneficiary, text)
         follow = self.store.schedule_followup(self.beneficiary, 48, f"Check {message_type} outcome")
-        await self.store.fhir.create(fhir.build_communication(self.beneficiary["id"], text, lang))
-        self.saved_visit["actions"] += ["SMS sent to mother", "Follow-up call in 48 h"]
-        self.store.publish("action", {"visit_id": self.visit_id, "action": "sms"})
-        return {"ok": True, "sms_id": sms["id"], "followup_due": follow["due"]}
+        result = {"simulated": True, "status": "queued (mock)", "sms_id": sms["id"], "followup_due": follow["due"]}
+        self.notification_results[message_type] = result
+        self.saved_visit["actions"] += ["Simulated SMS queued", "Mock follow-up task in 48 h"]
+        self.store.publish("action", {"visit_id": self.visit_id, "action": "sms", "simulated": True})
+        return {"ok": True, **result}
 
     async def _t_escalate_to_anm(self, reason: str) -> dict[str, Any]:
         if not self.beneficiary or not self.identity_verified:
-            return {"ok": False, "error": "Identify the beneficiary first."}
+            return {"ok": False, "error": "Verify the beneficiary first; urgent care must not wait."}
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+            return {"ok": False, "error": "Provide a short reason for human review."}
         alert = self.store.add_alert(self.beneficiary, self.state()["risk_level"], reason, self.asha_id)
         return {"ok": True, "alert_id": alert["id"]}

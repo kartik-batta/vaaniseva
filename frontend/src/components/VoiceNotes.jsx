@@ -53,7 +53,7 @@ export default function VoiceNotes() {
     const r = await fetch(`/api/visits/${visitId}/tools/${name}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args),
     }).then((x) => x.json())
-    setMsg(r.result?.ok ? `${name.replaceAll('_', ' ')}: done` : r.result?.error || r.detail || 'Failed')
+    setMsg(r.result?.ok ? `${name.replaceAll('_', ' ')}: ${r.result.simulated ? 'simulated only' : 'done'}` : r.result?.error || r.detail || 'Failed')
     refresh()
   }
 
@@ -88,9 +88,9 @@ export default function VoiceNotes() {
           )}
           {n.status === 'saved' && ['high', 'emergency'].includes(n.visit?.risk_level) && (
             <div className="rec-bar">
-              <button className="ghost" onClick={() => act(n.visit_id, 'book_referral', { facility: 'PHC', urgency: n.visit.risk_level === 'emergency' ? 'today' : 'within_24h', reason: n.visit.risk_flags.map((f) => f.message).join('; ') })}>Book PHC referral</button>
-              <button className="ghost" onClick={() => act(n.visit_id, 'notify_beneficiary', { message_type: 'referral' })}>Send SMS to mother</button>
-              {n.visit.risk_level === 'emergency' && <button className="rec on" onClick={() => act(n.visit_id, 'request_transport', { reason: n.visit.risk_flags.map((f) => f.message).join('; ') })}>Request 102</button>}
+              <button className="ghost" onClick={() => act(n.visit_id, 'book_referral', { facility: 'PHC', urgency: n.visit.risk_level === 'emergency' ? 'today' : 'within_24h', reason: n.visit.risk_flags.map((f) => f.message).join('; ') })}>Propose PHC referral (mock)</button>
+              <button className="ghost" onClick={() => act(n.visit_id, 'notify_beneficiary', { message_type: 'referral' })}>Queue SMS (mock)</button>
+              {n.visit.risk_level === 'emergency' && <button className="rec on" onClick={() => act(n.visit_id, 'request_transport', { revision: n.visit.draft_revision })}>Authorize simulated 102 request</button>}
             </div>
           )}
         </section>
