@@ -2,6 +2,7 @@ import { useState } from 'react'
 import VoiceConsole from './components/VoiceConsole.jsx'
 import Dashboard from './components/Dashboard.jsx'
 import Recorder from './components/Recorder.jsx'
+import VoiceNotes from './components/VoiceNotes.jsx'
 
 export default function App() {
   const [tab, setTab] = useState('voice')
@@ -17,11 +18,12 @@ export default function App() {
         </div>
         <nav className="tabs" aria-label="Views">
           <button className={tab === 'voice' ? 'active' : ''} onClick={() => setTab('voice')}>ASHA voice console</button>
+          <button className={tab === 'notes' ? 'active' : ''} onClick={() => setTab('notes')}>Voice notes</button>
           <button className={tab === 'dash' ? 'active' : ''} onClick={() => setTab('dash')}>ANM dashboard</button>
           <button className={tab === 'rec' ? 'active' : ''} onClick={() => setTab('rec')}>Benchmark recorder</button>
         </nav>
       </header>
-      <main>{tab === 'voice' ? <VoiceConsole /> : tab === 'dash' ? <Dashboard /> : <Recorder />}</main>
+      <main>{{ voice: <VoiceConsole />, notes: <VoiceNotes />, dash: <Dashboard />, rec: <Recorder /> }[tab]}</main>
       <footer className="foot">Prototype with synthetic data. Risk flags come from rules, not the AI; a medical officer makes every clinical decision.</footer>
     </div>
   )

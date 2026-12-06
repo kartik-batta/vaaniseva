@@ -8,7 +8,8 @@ const int16ToFloat32 = (buf) => {
 }
 
 export class LiveSession {
-  constructor({ visitId, ashaId = 'asha-demo-01', onEvent, onStatus, onLevel }) {
+  constructor({ visitId, ashaId = 'asha-demo-01', lang = 'hi-IN', onEvent, onStatus, onLevel }) {
+    this.lang = lang
     this.visitId = visitId
     this.ashaId = ashaId
     this.onEvent = onEvent || (() => {})
@@ -58,7 +59,7 @@ export class LiveSession {
   connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
     const resume = sessionStorage.getItem(this.resumeKey)
-    const qs = new URLSearchParams({ visit: this.visitId, asha: this.ashaId })
+    const qs = new URLSearchParams({ visit: this.visitId, asha: this.ashaId, lang: this.lang })
     if (resume) qs.set('resume', resume)
     this.onStatus(this.retries ? 'reconnecting' : 'connecting')
     const ws = new WebSocket(`${proto}://${location.host}/ws/live?${qs}`)

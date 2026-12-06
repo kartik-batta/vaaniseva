@@ -19,6 +19,7 @@ export default function VoiceConsole() {
   const [gate, setGate] = useState(true)
   const [text, setText] = useState('')
   const [hints, setHints] = useState([])
+  const [lang, setLang] = useState('hi-IN')
   const session = useRef(null)
   const logEnd = useRef(null)
 
@@ -62,7 +63,7 @@ export default function VoiceConsole() {
   }
 
   const start = async () => {
-    const s = new LiveSession({ visitId, onEvent, onStatus: setStatus, onLevel: (l, sp) => { setLevel(l); setSpeaking(sp) } })
+    const s = new LiveSession({ visitId, lang, onEvent, onStatus: setStatus, onLevel: (l, sp) => { setLevel(l); setSpeaking(sp) } })
     s.noiseGate = gate
     session.current = s
     try { await s.start() } catch (err) { setStatus('error'); push({ kind: 'event', text: `Microphone: ${err.message}`, error: true }) }
@@ -94,8 +95,17 @@ export default function VoiceConsole() {
             <div className="status-line"><span className={`dot ${status}`} />{{ idle: 'Tap the mic to start', live: speaking ? 'Listening…' : 'Live', connecting: 'Connecting…', reconnecting: 'Reconnecting…', stopped: 'Stopped', error: 'Error', disconnected: 'Disconnected' }[status]}</div>
             <div className="meter" aria-hidden="true"><div style={{ width: `${Math.round(level * 100)}%` }} /></div>
           </div>
+          <label htmlFor="lang" className="sr-only">Conversation language</label>
+          <select id="lang" className="lang" value={lang} onChange={(e) => setLang(e.target.value)} disabled={live}>
+            <option value="hi-IN">Hindi / Hinglish</option>
+            <option value="ta-IN">Tamil / Tanglish</option>
+            <option value="en-IN">English (India)</option>
+          </select>
           <button className="ghost" onClick={newVisit}>New visit</button>
         </div>
+        {['disconnected', 'error'].includes(status) && (
+          <p className="issue">No live connection. Use the Voice notes tab to record this visit offline; it syncs when the signal returns.</p>
+        )}
         <div className="hints">Try: {hints.map((h) => <span key={h.id}>{h.name} (MCP {h.mcp_card})</span>)}</div>
         <div className="log" role="log" aria-live="polite">
           {log.map((m, i) => (

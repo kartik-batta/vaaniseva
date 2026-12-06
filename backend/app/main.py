@@ -12,8 +12,11 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .config import settings
+from dataclasses import replace
+
+from .config import LIVE_LANGUAGES, settings
 from .live_bridge import LiveBridge
+from .offline import OfflineNotes
 from .store import GcpFhirStore, LocalFhirStore, Store
 from .tools import ToolRouter
 
@@ -31,6 +34,9 @@ def get_router(visit_id: str, asha_id: str) -> ToolRouter:
     if visit_id not in routers:
         routers[visit_id] = ToolRouter(store, asha_id=asha_id, visit_id=visit_id)
     return routers[visit_id]
+
+
+offline_notes = OfflineNotes(store, settings, get_router)
 
 
 @app.get("/api/health")
@@ -70,6 +76,7 @@ def audit(limit: int = 100) -> list[dict[str, Any]]:
 def reset() -> dict[str, bool]:
     store.reset()
     routers.clear()
+    offline_notes.notes.clear()
     return {"ok": True}
 
 
@@ -121,6 +128,40 @@ async def eval_upload(task_id: str, turn: int, request: Request, speaker: str = 
     return {"ok": True, "path": f"eval/audio/{task_id}/{turn}.wav", "bytes": len(body)}
 
 
+# ------------------------------------------------------------ offline voice notes (VS-16)
+@app.post("/api/offline/notes")
+async def offline_upload(request: Request, asha: str = "asha-demo-01", recorded_at: str | None = None) -> dict[str, Any]:
+    if not (settings.api_key or settings.use_vertex):
+        raise HTTPException(503, "Set GEMINI_API_KEY to process voice notes")
+    body = await request.body()
+    if len(body) > MAX_WAV_BYTES * 4 or body[:4] != b"RIFF" or body[8:12] != b"WAVE":
+        raise HTTPException(400, "expected a WAV file under 20 MB")
+    return await offline_notes.ingest(body, asha, recorded_at)
+
+
+@app.get("/api/offline/notes")
+def offline_list() -> list[dict[str, Any]]:
+    return offline_notes.list()
+
+
+@app.post("/api/offline/notes/{note_id}/confirm")
+async def offline_confirm(note_id: str, by: str = "asha-demo-01") -> dict[str, Any]:
+    if note_id not in offline_notes.notes:
+        raise HTTPException(404, "unknown note")
+    return await offline_notes.confirm(note_id, by)
+
+
+@app.post("/api/visits/{visit_id}/tools/{name}")
+async def follow_up(visit_id: str, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Follow-up actions from the review screen. Saving is never possible here."""
+    if visit_id not in routers:
+        raise HTTPException(404, "unknown visit")
+    if name not in ToolRouter.FOLLOW_UP_TOOLS:
+        raise HTTPException(400, f"{name} is not a follow-up action")
+    router = routers[visit_id]
+    return {"result": await router.call(name, args), "visit": router.state()}
+
+
 class SimCall(BaseModel):
     visit_id: str
     name: str
@@ -158,7 +199,8 @@ async def events() -> StreamingResponse:
 
 
 @app.websocket("/ws/live")
-async def live(ws: WebSocket, visit: str, asha: str = "asha-demo-01", resume: str | None = None) -> None:
+async def live(ws: WebSocket, visit: str, asha: str = "asha-demo-01", resume: str | None = None,
+               lang: str | None = None) -> None:
     await ws.accept()
     if not (settings.api_key or settings.use_vertex):
         await ws.send_text(json.dumps({"type": "error", "message": "Set GEMINI_API_KEY (or Vertex AI env vars)."}))
@@ -166,7 +208,8 @@ async def live(ws: WebSocket, visit: str, asha: str = "asha-demo-01", resume: st
         return
     router = get_router(visit, asha)
     try:
-        await LiveBridge(ws, router, store, settings).run(resume_handle=resume)
+        s = replace(settings, language_code=lang) if lang in LIVE_LANGUAGES else settings
+        await LiveBridge(ws, router, store, s).run(resume_handle=resume)
     except WebSocketDisconnect:
         pass
 

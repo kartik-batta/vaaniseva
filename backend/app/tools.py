@@ -131,6 +131,7 @@ class ToolRouter:
         self.recent_calls: dict[str, tuple[float, dict[str, Any]]] = {}
         self.cost_rs = 0.0
         self.alerted_emergency = False
+        self.tap_confirmed_by: str | None = None  # set when the ASHA confirms an offline draft on screen
 
     # ------------------------------------------------------------ transcripts
     def on_user_text(self, text: str) -> None:
@@ -163,6 +164,17 @@ class ToolRouter:
         self.store.log("tool_call", visit_id=self.visit_id, tool=name, args=args, ok=result.get("ok", False))
         return result
 
+    FOLLOW_UP_TOOLS = {"book_referral", "request_transport", "notify_beneficiary", "escalate_to_anm"}
+
+    async def confirm_by_tap(self, by: str) -> dict[str, Any]:
+        """Explicit on-screen confirmation of a draft the ASHA has reviewed (offline voice notes)."""
+        self.tap_confirmed_by = by
+        result = await self._t_save_visit(confirmed=True)
+        if not result.get("ok"):
+            self.tap_confirmed_by = None  # never leave a standing confirmation behind
+        self.store.log("tap_confirmation", visit_id=self.visit_id, by=by, ok=result.get("ok", False))
+        return result
+
     def state(self) -> dict[str, Any]:
         a = rules.assess(self.draft, self.visit_type, (self.beneficiary or {}).get("visits"))
         return {
@@ -172,6 +184,7 @@ class ToolRouter:
             if self.beneficiary else None,
             "draft": self.draft,
             "saved": self.saved_visit is not None,
+            "confirmed_via": (self.saved_visit or {}).get("confirmed_via"),
             **a.to_dict(),
         }
 
@@ -196,6 +209,7 @@ class ToolRouter:
         changed = {k: v for k, v in fields.items() if v is not None}
         self.draft.update(changed)
         self.user_text_since_update = ""  # a new read-back and a new "haan" are needed after any change
+        self.tap_confirmed_by = None
         st = self.state()
         if st["risk_level"] == "emergency" and not self.alerted_emergency:
             self.alerted_emergency = True
@@ -216,7 +230,7 @@ class ToolRouter:
         if not self.beneficiary or not st["complete"]:
             return {"ok": False, "error": "Visit is incomplete", "missing_fields": st["missing_fields"],
                     "issues": st["issues"]}
-        if not confirmed or not self.user_confirmed():
+        if not confirmed or not (self.user_confirmed() or self.tap_confirmed_by):
             return {"ok": False, "error": "Not saved: the ASHA has not confirmed the read-back in her own words. "
                                           "Read the fields back and wait for haan / theek hai."}
         bundle = fhir.build_visit_bundle(self.beneficiary, self.draft, self.visit_type, st["risk_flags"],
@@ -227,7 +241,8 @@ class ToolRouter:
                  "name": self.beneficiary["name"], "village": self.beneficiary.get("village"),
                  "slots": dict(self.draft), "risk_level": st["risk_level"], "risk_flags": st["risk_flags"],
                  "bundle_id": bundle["id"], "encounter_id": encounter_id, "saved_at": fhir.now_iso(),
-                 "asha_id": self.asha_id, "cost_rs": round(self.cost_rs, 2), "actions": []}
+                 "asha_id": self.asha_id, "cost_rs": round(self.cost_rs, 2), "actions": [],
+                 "confirmed_via": "screen tap (offline note)" if self.tap_confirmed_by else "voice"}
         self.saved_visit = visit
         self.store.visits.append(visit)
         self.beneficiary["visits"].insert(0, {"date": visit["saved_at"][:10], "visit_type": self.visit_type,
@@ -241,7 +256,9 @@ class ToolRouter:
             self.store.add_alert(self.beneficiary, st["risk_level"],
                                  "; ".join(f["message"] for f in st["risk_flags"]), self.asha_id)
         self.store.log("visit_saved", visit_id=self.visit_id, beneficiary_id=self.beneficiary["id"],
-                       risk=st["risk_level"], bundle_id=bundle["id"], confirmation=self.user_text_since_update[-80:])
+                       risk=st["risk_level"], bundle_id=bundle["id"],
+                       confirmation=(f"tap by {self.tap_confirmed_by}" if self.tap_confirmed_by
+                                     else self.user_text_since_update[-80:]))
         self.store.publish("visit_saved", {"visit": visit})
         nxt = ("High-risk: book a referral now, then send the SMS." if st["risk_level"] in ("high", "emergency")
                else "Tell the ASHA the visit is saved. Offer an ANC reminder SMS.")
