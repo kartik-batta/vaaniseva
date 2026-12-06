@@ -228,8 +228,8 @@ async def text_turn(client, model, history, router, transcript, evidence, rates,
             raise RuntimeError("text model returned no speech")
         audio = await tts(text, lang)
         # Only actual rendered audio can finish the router readback; no injected expected text.
-        if not audio:
-            raise RuntimeError("TTS returned no audio")
+        if not audio or len(audio) > BUDGET["output_audio_bytes_per_turn"]:
+            raise RuntimeError("TTS returned empty or oversized audio")
         router.on_agent_text(text)
         router.on_agent_audio()
         router.on_turn_complete()
@@ -247,6 +247,8 @@ async def cascade(router, task, paths, settings, asr, text_model, rates, evidenc
     evidence["missing_usage"] = False
     try:
         for path in paths:
+            # Account for acquisition time equally in the per-task wall-clock budget.
+            await asyncio.sleep(sf.info(path).duration)
             async def turn():
                 # Whole utterance is available at end-of-clip; include ASR, LLM and actual TTS.
                 start = time.perf_counter()

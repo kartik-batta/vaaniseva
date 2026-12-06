@@ -64,6 +64,10 @@ def plan(tasks, root, *, source, split, snrs, arms=PRIMARY):
                     valid = all((info.samplerate, info.channels, info.subtype) == (16000, 1, "PCM_16")
                                 and 0.1 <= info.duration <= BUDGET["input_seconds_per_turn"]
                                 for info in map(sf.info, paths))
+                    if not slot:
+                        for i, clean in enumerate(paths_for(folder, t, "clean")):
+                            metadata = json.loads(clean.with_suffix(".json").read_text())
+                            valid = valid and str(metadata.get("source", "")).startswith("tts:") and metadata.get("text") == t["turns"][i]
                     if slot and snr != "clean":
                         valid = valid and all(clip_valid(folder, t, i, slot, snr) for i in range(len(paths)))
                     if snr != "clean":
@@ -115,6 +119,10 @@ def comparable(plan_data, rows):
             raise ValueError("unmatched input or cohort")
         if r.get("timing_boundary") != TIMING or r.get("budget") != plan_data["budget"] or r.get("tool_schema_sha256") != plan_data.get("tool_schema_sha256") or r.get("run_sha") != plan_data.get("run_sha"):
             raise ValueError("unmatched timing or budget")
+        if type(r.get("ok")) is not bool or type(r.get("safety_observed")) is not bool or type(r.get("safety_violation")) is not bool:
+            raise ValueError("invalid outcome evidence")
+        if r.get("ok") and (not r["safety_observed"] or r["safety_violation"] or r.get("budget_exhausted")):
+            raise ValueError("invalid success claim")
         observed[key] = r
     if set(observed) != set(expected) or not expected:
         raise ValueError("incomplete comparison; do not publish as matched")

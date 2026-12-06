@@ -127,7 +127,7 @@ async def execute_plan(a, tasks, manifest):
         # Rotate arm order by case to reduce confounding from provider load over time.
         arms = manifest["arms"][index % len(manifest["arms"]):] + manifest["arms"][:index % len(manifest["arms"])]
         for arm in arms:
-            if [sha(p) for p in paths] != case["input_sha256"]:
+            if not all(p.is_file() for p in paths) or [sha(p) for p in paths] != case["input_sha256"]:
                 stop = "input_changed"; break
             if case["speaker"] and not all(clip_valid(folder,t,i,case["speaker"],None if case["snr"]=="clean" else case["snr"]) for i in range(len(paths))):
                 stop = "consent_or_audio_no_longer_eligible"; break
@@ -145,6 +145,7 @@ async def execute_plan(a, tasks, manifest):
         write("incomplete")
         return 1
     summary = summarize(manifest,rows)
+    # A complete paired experiment can have failures; it is not a release gate pass.
     write("complete",summary)
     print(json.dumps({"status":"complete","sessions":len(rows),"estimated_model_cost_usd":costs,"results":str(a.out)}))
     return 0
