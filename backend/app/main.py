@@ -201,10 +201,10 @@ def offline_list() -> list[dict[str, Any]]:
 
 
 @app.post("/api/offline/notes/{note_id}/confirm")
-async def offline_confirm(note_id: str, by: str = "asha-demo-01") -> dict[str, Any]:
+async def offline_confirm(note_id: str, revision: str, by: str = "asha-demo-01") -> dict[str, Any]:
     if note_id not in offline_notes.notes:
         raise HTTPException(404, "unknown note")
-    return await offline_notes.confirm(note_id, by)
+    return await offline_notes.confirm(note_id, by, revision)
 
 
 @app.post("/api/visits/{visit_id}/tools/{name}")

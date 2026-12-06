@@ -13,6 +13,7 @@ from app.live_bridge import build_config
 from app.offline import OfflineNotes, extraction_schema
 from app.store import Store
 from app.tools import ToolRouter
+from safety_helpers import identify, complete_readback
 
 
 def wav_bytes():
@@ -59,7 +60,7 @@ async def test_offline_note_becomes_draft_then_saves_only_after_tap(notes):
     assert note["status"] == "needs_review" and note["visit"]["risk_level"] == "high"
     assert not store.visits, "nothing saved before the ASHA confirms"
     assert calls[0]["config"].response_mime_type == "application/json"
-    out = await on.confirm(note["id"], "asha-1")
+    out = await on.confirm(note["id"], "asha-1", note["visit"]["draft_revision"])
     assert out["result"]["ok"] and out["note"]["status"] == "saved"
     assert store.visits[0]["confirmed_via"].startswith("screen tap")
     assert not (root / "offline" / f"{note['id']}.wav").exists(), "raw audio deleted after confirmation"
@@ -71,7 +72,7 @@ async def test_incomplete_offline_note_cannot_be_saved_and_leaves_no_standing_co
                "bp_diastolic": 70})
     note = await on.ingest(wav_bytes(), "asha-1", None)
     assert note["visit"]["missing_fields"]
-    out = await on.confirm(note["id"], "asha-1")
+    out = await on.confirm(note["id"], "asha-1", note["visit"]["draft_revision"])
     assert not out["result"]["ok"] and not store.visits
     router = on.get_router(note["visit_id"], "asha-1")
     assert router.tap_confirmed_by is None
@@ -106,7 +107,7 @@ async def test_null_fields_from_model_are_ignored(notes):
 def test_follow_up_endpoint_blocks_save():
     c = TestClient(main.app)
     c.post("/api/demo/reset")
-    c.post("/api/sim/tool", json={"visit_id": "fu", "name": "get_beneficiary_history", "args": {"query": "Rekha"}})
+    c.post("/api/sim/tool", json={"visit_id": "fu", "name": "get_beneficiary_history", "args": {"query": "Rekha Kumari MCP 3820"}, "user_text": "Rekha Kumari MCP 3820"})
     assert c.post("/api/visits/fu/tools/save_visit", json={"confirmed": True}).status_code == 400
     r = c.post("/api/visits/fu/tools/escalate_to_anm", json={"reason": "check"})
     assert r.status_code == 200 and r.json()["result"]["ok"]
@@ -115,11 +116,12 @@ def test_follow_up_endpoint_blocks_save():
 
 async def test_tanglish_newborn_visit_saves_with_tamil_confirmation(tmp_path):
     router = ToolRouter(Store(tmp_path), visit_id="hbnc-1")
-    r = await router.call("get_beneficiary_history", {"query": "Lakshmi"})
+    r = await identify(router, "Lakshmi", "7730")
     assert r["visit_type"] == "hbnc"
     r = await router.call("update_visit", {"newborn_age_days": 7, "newborn_weight_g": 2400, "temperature_c": 36.9,
                                            "breastfeeding_ok": True})
     assert r["complete"] and r["risk_level"] == "moderate"
+    await complete_readback(router)
     router.on_user_text("aamaa, sari, save pannunga")
     assert (await router.call("save_visit", {"confirmed": True}))["ok"]
     targets = {o["target"] for o in router.store.outbox if o["channel"] == "register"}
@@ -128,9 +130,10 @@ async def test_tanglish_newborn_visit_saves_with_tamil_confirmation(tmp_path):
 
 async def test_tamil_refusal_blocks_save(tmp_path):
     router = ToolRouter(Store(tmp_path), visit_id="hbnc-2")
-    await router.call("get_beneficiary_history", {"query": "7730"})
+    await identify(router, "Lakshmi", "7730")
     await router.call("update_visit", {"newborn_age_days": 7, "newborn_weight_g": 2400, "temperature_c": 36.9,
                                        "breastfeeding_ok": True})
+    await complete_readback(router)
     router.on_user_text("sari... illa, wait")
     assert not (await router.call("save_visit", {"confirmed": True}))["ok"]
 

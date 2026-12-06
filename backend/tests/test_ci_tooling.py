@@ -91,11 +91,14 @@ async def test_check_fhir_against_a_real_saved_visit(tmp_path):
     from app.store import Store
     from app.tools import ToolRouter
 
+    from safety_helpers import identify, complete_readback
+
     router = ToolRouter(Store(tmp_path), visit_id="fhir-check")
-    await router.call("get_beneficiary_history", {"query": "4471"})
+    await identify(router)
     await router.call("update_visit", {"gestational_weeks": 30, "bp_systolic": 150, "bp_diastolic": 100,
                                        "hb_g_dl": 7.2, "weight_kg": 56, "oedema": True})
-    router.on_user_text("haan")
+    await complete_readback(router)
+    router.on_user_text("haan save karo")
     assert (await router.call("save_visit", {"confirmed": True}))["ok"]
     state = router.state()
     bundle = router.store.fhir.resources["Bundle"][state["bundle_id"]]

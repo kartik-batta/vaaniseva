@@ -1,0 +1,117 @@
+"""Revision-bound, fail-closed confirmation for the synthetic-data prototype."""
+from __future__ import annotations
+
+import math
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import Any, Iterable
+
+
+def normalize(text: str) -> str:
+    # Preserve decimal values and normalize Unicode digits, case and punctuation.
+    text = unicodedata.normalize("NFKC", str(text)).casefold()
+    text = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text)
+    return " ".join(re.findall(r"\d+(?:\.\d+)?|[^\W\d_]+", text))
+
+
+def identity_matches(records: Iterable[dict], text: str, require_both: bool = False) -> list[dict]:
+    q = normalize(text)
+    tokens = set(q.split())
+    names, cards = [], []
+    for b in records:
+        # The unique first name and registered aliases are supported, not arbitrary substrings.
+        aliases = [b["name"], b["name"].split()[0], *b.get("aliases", [])]
+        if any(f" {normalize(a)} " in f" {q} " for a in aliases if normalize(a)):
+            names.append(b)
+        if str(b["mcp_card"]) in tokens:
+            cards.append(b)
+    if names and cards:
+        if len(names) == len(cards) == 1 and names[0]["id"] == cards[0]["id"]:
+            return names
+        # Conflicting identities are not resolved by trusting the card or the first match.
+        return [] if require_both else list({b["id"]: b for b in names + cards}.values())
+    if require_both:
+        return []
+    return names or cards
+
+
+def identity_conflict(beneficiary: dict, query: str, observed: str) -> bool:
+    expected = str(beneficiary["mcp_card"])
+    query_numbers = re.findall(r"\b\d+\b", normalize(query))
+    spoken_cards = re.findall(r"\bmcp(?: card)?(?: number)? (\d+)\b", normalize(observed))
+    return any(number != expected for number in query_numbers + spoken_cards)
+
+
+def spoken_confirmation(text: str) -> bool:
+    # Deliberately require an explicit save command, not isolated yes/okay/haan.
+    q = normalize(text)
+    return q in {
+        "confirm save", "yes save", "yes save it", "haan save karo", "han save karo",
+        "haan sahi hai save karo", "haan sab sahi hai save karo", "theek hai save karo", "haan theek hai save karo",
+        normalize("हाँ सेव करो"), normalize("हां सेव करो"), normalize("हाँ सही है सेव करो"),
+        "aamaa save pannunga", "aama save pannunga", "aamaa sari save pannunga",
+        "sari save pannunga", normalize("ஆமாம் சேவ் பண்ணுங்க"), normalize("சரி சேவ் பண்ணுங்க"),
+    }
+
+
+def valid_field(schema: Any, value: Any) -> bool:
+    t = str(schema.type).split(".")[-1]
+    if t in {"NUMBER", "INTEGER"}:
+        return (type(value) in {int, float} and math.isfinite(value)
+                and (t != "INTEGER" or float(value).is_integer()))
+    if t == "BOOLEAN":
+        return type(value) is bool
+    if t == "STRING":
+        return isinstance(value, str) and len(value) <= 1000 and (not schema.enum or value in schema.enum)
+    if t == "ARRAY":
+        return isinstance(value, list) and len(value) <= 30 and all(valid_field(schema.items, v) for v in value)
+    return False
+
+
+def display_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, list):
+        return ", ".join(str(x).replace("_", " ") for x in value) or "none"
+    if isinstance(value, float):
+        return str(value).removesuffix(".0")
+    return str(value)
+
+
+@dataclass
+class Confirmation:
+    revision_number: int = 0
+    phase: str = "draft"
+    revision: str = ""
+    expected: str = ""
+    observed: str = ""
+    audio_seen: bool = False
+
+    def invalidate(self) -> None:
+        self.phase = "draft"
+        self.revision = self.expected = self.observed = ""
+        self.audio_seen = False
+
+    def begin(self, revision: str, beneficiary: dict, visit_type: str, draft: dict) -> None:
+        self.invalidate()
+        self.revision = revision
+        self.phase = "readback"
+        labels = {"gestational_weeks": "pregnancy weeks", "bp_systolic": "systolic BP",
+                  "bp_diastolic": "diastolic BP", "hb_g_dl": "Hb grams per deciliter",
+                  "weight_kg": "weight kg", "newborn_weight_g": "baby weight grams",
+                  "temperature_c": "temperature Celsius"}
+        fields = [f"{labels.get(k, k.replace('_', ' '))} {display_value(v)}"
+                  for k, v in sorted(draft.items()) if k != "beneficiary_id"]
+        self.expected = (f"{beneficiary['name']}, MCP {beneficiary['mcp_card']}, {visit_type}. "
+                         + "; ".join(fields) + ". Say confirm save or haan save karo.")
+
+    def observe(self, text: str) -> None:
+        if self.phase == "readback":
+            self.observed += text
+
+    def complete_turn(self) -> None:
+        if self.phase == "readback" and self.audio_seen and normalize(self.observed) == normalize(self.expected):
+            self.phase = "awaiting_confirmation"
+        else:
+            self.invalidate()

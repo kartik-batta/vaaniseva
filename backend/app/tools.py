@@ -6,9 +6,9 @@ engine, refuses unconfirmed writes and de-duplicates repeated calls.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
-import re
 import time
 from datetime import datetime
 from typing import Any
@@ -17,16 +17,10 @@ from google.genai import types
 
 from . import fhir, rules
 from .store import Store
+from .confirmation import Confirmation, identity_matches, identity_conflict, spoken_confirmation, valid_field
 
 MATERNAL_SIGNS = sorted(rules.MATERNAL_DANGER_SIGNS)
 NEWBORN_SIGNS = sorted(rules.NEWBORN_DANGER_SIGNS)
-
-# Confirmation words in romanised Hindi/Tamil/English and in native script.
-AFFIRM = re.compile(
-    r"(\bhaa?n?\b|\bha+n\b|\byes\b|\bsave\b|\bth?ee?k hai\b|\bsahi\b|\bok(ay)?\b|\bcorrect\b|"
-    r"\baa?ma+\b|\bse?ri\b|हाँ|हां|ठीक|सही|ஆமா|ஆமாம்|சரி)", re.IGNORECASE)
-NEGATE = re.compile(r"(\bnahi+n?\b|\bnahin\b|\bno\b|\bnope\b|\bruko\b|\bwait\b|\billa\b|नहीं|नही|रुको|இல்ல|வேண்டாம்)",
-                    re.IGNORECASE)
 
 SMS_TEMPLATES = {
     ("referral", "hi"): "VaaniSeva: {name} ji, aapki jaanch ke liye {facility} mein {when} ka samay tay hai. "
@@ -54,9 +48,9 @@ def declarations(behavior: str | None = None) -> list[types.FunctionDeclaration]
     return [
         types.FunctionDeclaration(
             name="get_beneficiary_history",
-            description="Find the mother or newborn by name or MCP card number and return earlier visits. "
-                        "Call this as soon as the ASHA names the beneficiary.",
-            parameters=_obj({"query": _s("STRING", "Name or MCP card number as spoken")}, ["query"]), **beh),
+            description="Find the beneficiary by spoken name and MCP card number. Both must match the ASHA transcript "
+                        "before a record can be saved. Ask for the missing identifier; never invent it.",
+            parameters=_obj({"query": _s("STRING", "Name and MCP card number as spoken; one identifier only if that is all she said")}, ["query"]), **beh),
         types.FunctionDeclaration(
             name="update_visit",
             description="Record or correct fields of the current visit. Send only fields the ASHA said; call again "
@@ -83,9 +77,14 @@ def declarations(behavior: str | None = None) -> list[types.FunctionDeclaration]
                 "notes": _s("STRING", "Short free-text note in English"),
             }), **beh),
         types.FunctionDeclaration(
+            name="begin_readback",
+            description="Request the exact server-generated read-back for the current complete verified draft. "
+                        "Speak its text verbatim, including every number, then stop and wait for explicit save permission.",
+            parameters=_obj({}), **beh),
+        types.FunctionDeclaration(
             name="save_visit",
-            description="Save the visit ONLY after you read every field back and the ASHA clearly said yes "
-                        "(haan / theek hai / aamaa). The server checks her actual words and refuses otherwise.",
+            description="Save ONLY after begin_readback text was spoken verbatim in a completed turn and the ASHA "
+                        "then explicitly said confirm save, haan save karo, or aamaa save pannunga. Never infer consent.",
             parameters=_obj({"confirmed": _s("BOOLEAN", "True only if the ASHA confirmed the read-back")},
                             ["confirmed"]), **beh),
         types.FunctionDeclaration(
@@ -131,25 +130,96 @@ class ToolRouter:
         self.recent_calls: dict[str, tuple[float, dict[str, Any]]] = {}
         self.cost_rs = 0.0
         self.alerted_emergency = False
-        self.tap_confirmed_by: str | None = None  # set when the ASHA confirms an offline draft on screen
+        self.tap_confirmed_by: str | None = None
+        self.confirmation = Confirmation()
+        self.identity_verified = False
+        self.identity_turn = ""
+        self.identity_input_complete = False
+        self.identity_overflow = False
+        self.user_transcript_complete = False
+        self.call_lock = asyncio.Lock()
 
     # ------------------------------------------------------------ transcripts
-    def on_user_text(self, text: str) -> None:
-        self.user_text_since_update = (self.user_text_since_update + " " + text)[-400:]
+    def on_user_text(self, text: str, final: bool = True) -> None:
+        if text and self.identity_input_complete:
+            self.identity_turn = ""
+            self.identity_overflow = False
+        if len(self.identity_turn) + len(text) > 1500:
+            self.identity_overflow = True
+            self.identity_turn = ""
+        elif not self.identity_overflow:
+            self.identity_turn += text
+        self.identity_input_complete = final
+        if text.strip() and self.confirmation.phase == "readback":
+            self.invalidate_readback()
+        elif self.confirmation.phase == "awaiting_confirmation":
+            if text.strip() and self.user_transcript_complete:
+                self.invalidate_readback()
+                return
+            if len(self.user_text_since_update) + len(text) > 400:
+                self.invalidate_readback()
+                return
+            self.user_text_since_update += text
+            self.user_transcript_complete = final
+
+    def invalidate_readback(self) -> None:
+        self.confirmation.invalidate()
+        self.user_text_since_update = ""
+        self.user_transcript_complete = False
+        self.tap_confirmed_by = None
+
+    def on_agent_text(self, text: str) -> None:
+        self.confirmation.observe(text)
+
+    def on_agent_audio(self) -> None:
+        if self.confirmation.phase == "readback":
+            self.confirmation.audio_seen = True
+
+    def on_turn_complete(self) -> None:
+        if self.confirmation.phase == "readback":
+            self.confirmation.complete_turn()
+            self.user_text_since_update = ""
+        elif self.confirmation.phase == "awaiting_confirmation":
+            # The model answered without saving: do not carry permission to a later turn.
+            self.invalidate_readback()
+        self.identity_turn = ""
+        self.identity_input_complete = False
+        self.identity_overflow = False
 
     def user_confirmed(self) -> bool:
-        t = self.user_text_since_update
-        last_yes = max((m.end() for m in AFFIRM.finditer(t)), default=-1)
-        last_no = max((m.end() for m in NEGATE.finditer(t)), default=-1)
-        return last_yes > last_no and last_yes >= 0
+        return (self.confirmation.phase == "awaiting_confirmation"
+                and self.confirmation.revision == self.revision_token()
+                and self.user_transcript_complete
+                and spoken_confirmation(self.user_text_since_update))
+
+    def revision_token(self) -> str:
+        payload = [self.visit_id, self.confirmation.revision_number, self.visit_type,
+                   (self.beneficiary or {}).get("id"), self.draft]
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+    def changed_revision(self) -> None:
+        self.confirmation.revision_number += 1
+        self.invalidate_readback()
+
+    async def _t_begin_readback(self) -> dict[str, Any]:
+        if self.saved_visit or not self.identity_verified or not self.state()["complete"]:
+            return {"ok": False, "error": "Verify both patient identifiers and complete the draft before read-back."}
+        self.invalidate_readback()
+        self.confirmation.begin(self.revision_token(), self.beneficiary, self.visit_type, self.draft)
+        return {"ok": True, "revision": self.revision_token(), "text": self.confirmation.expected,
+                "next_step": "Speak the exact text, then wait for explicit save permission."}
 
     # ---------------------------------------------------------------- dispatch
     async def call(self, name: str, args: dict[str, Any] | None) -> dict[str, Any]:
+        async with self.call_lock:
+            return await self._call_locked(name, args)
+
+    async def _call_locked(self, name: str, args: dict[str, Any] | None) -> dict[str, Any]:
         args = dict(args or {})
-        key = hashlib.sha1(f"{name}:{json.dumps(args, sort_keys=True, default=str)}".encode()).hexdigest()
+        key = hashlib.sha1(f"{self.revision_token()}:{name}:{json.dumps(args, sort_keys=True, default=str)}".encode()).hexdigest()
         now = time.monotonic()
         if key in self.recent_calls and now - self.recent_calls[key][0] < self.DEDUPE_WINDOW_S \
-                and name != "get_beneficiary_history":
+                and name not in {"get_beneficiary_history", "begin_readback", "update_visit", "save_visit"}:
             return {**self.recent_calls[key][1], "deduplicated": True}
         handler = getattr(self, f"_t_{name}", None)
         if handler is None:
@@ -159,21 +229,25 @@ class ToolRouter:
                 result = await handler(**args)
             except TypeError as exc:
                 result = {"ok": False, "error": f"bad arguments for {name}: {exc}"}
-        if result.get("ok"):  # cache successes only, so a refused call can succeed once conditions change
+        if result.get("ok") and name not in {"get_beneficiary_history", "begin_readback", "update_visit", "save_visit"}:
             self.recent_calls[key] = (now, result)
         self.store.log("tool_call", visit_id=self.visit_id, tool=name, args=args, ok=result.get("ok", False))
         return result
 
     FOLLOW_UP_TOOLS = {"book_referral", "request_transport", "notify_beneficiary", "escalate_to_anm"}
 
-    async def confirm_by_tap(self, by: str) -> dict[str, Any]:
-        """Explicit on-screen confirmation of a draft the ASHA has reviewed (offline voice notes)."""
-        self.tap_confirmed_by = by
-        result = await self._t_save_visit(confirmed=True)
-        if not result.get("ok"):
-            self.tap_confirmed_by = None  # never leave a standing confirmation behind
-        self.store.log("tap_confirmation", visit_id=self.visit_id, by=by, ok=result.get("ok", False))
-        return result
+    async def confirm_by_tap(self, by: str, revision: str) -> dict[str, Any]:
+        """Confirm exactly the offline draft displayed to the reviewer."""
+        async with self.call_lock:
+            if revision != self.revision_token() or not self.identity_verified:
+                return {"ok": False, "error": "Draft changed or identity is unverified. Review it again."}
+            self.tap_confirmed_by = by
+            try:
+                result = await self._t_save_visit(confirmed=True)
+            finally:
+                self.tap_confirmed_by = None
+            self.store.log("tap_confirmation", visit_id=self.visit_id, by=by, ok=result.get("ok", False))
+            return result
 
     def state(self) -> dict[str, Any]:
         a = rules.assess(self.draft, self.visit_type, (self.beneficiary or {}).get("visits"))
@@ -186,8 +260,11 @@ class ToolRouter:
             "visit_id": self.visit_id,
             "visit_type": self.visit_type,
             "beneficiary": {k: self.beneficiary[k] for k in ("id", "name", "mcp_card", "village")}
-            if self.beneficiary else None,
-            "draft": self.draft,
+            if self.beneficiary and self.identity_verified else None,
+            "draft": dict(self.draft),
+            "identity_verified": self.identity_verified,
+            "draft_revision": self.revision_token(),
+            "confirmation_state": "committed" if self.saved_visit else self.confirmation.phase,
             "saved": self.saved_visit is not None,
             "confirmed_via": (self.saved_visit or {}).get("confirmed_via"),
             "bundle_id": (self.saved_visit or {}).get("bundle_id"),
@@ -197,13 +274,41 @@ class ToolRouter:
 
     # ------------------------------------------------------------------ tools
     async def _t_get_beneficiary_history(self, query: str) -> dict[str, Any]:
-        b = self.store.find_beneficiary(query)
-        if not b:
-            return {"ok": False, "error": f"No beneficiary found for '{query}'. Ask for the MCP card number."}
+        if self.saved_visit:
+            return {"ok": False, "error": "Saved visit is locked. Start a new visit."}
+        candidates = identity_matches(self.store.beneficiaries.values(), query)
+        observed = identity_matches(self.store.beneficiaries.values(), self.identity_turn)
+        if (len(candidates) != 1
+                or identity_conflict(candidates[0], query, self.identity_turn)
+                or (observed and any(b["id"] != candidates[0]["id"] for b in observed))):
+            self.beneficiary = None
+            self.identity_verified = False
+            self.draft = {}
+            self.changed_revision()
+            return {"ok": False, "error": "No beneficiary uniquely matched; repeat name and MCP card together."}
+        b = candidates[0]
+        old_id = (self.beneficiary or {}).get("id")
+        if old_id != b["id"]:
+            self.draft = {"beneficiary_id": b["id"]}
+            self.identity_verified = False
+            self.alerted_emergency = False
+            self.recent_calls.clear()
+            self.changed_revision()
+        # Model tool arguments alone never establish identity; use the observed ASHA text.
+        verified = identity_matches(self.store.beneficiaries.values(), self.identity_turn, require_both=True)
+        if (self.identity_input_complete and not self.identity_overflow
+                and len(verified) == 1 and verified[0]["id"] == b["id"]):
+            if not self.identity_verified:
+                self.changed_revision()
+            self.identity_verified = True
         self.beneficiary = b
         self.draft["beneficiary_id"] = b["id"]
         self.visit_type = "hbnc" if b["type"] == "newborn" else "anc"
-        return {"ok": True, "beneficiary": {k: b.get(k) for k in ("id", "name", "mcp_card", "village", "age", "type")},
+        if not self.identity_verified:
+            return {"ok": True, "identity_verified": False, "visit_type": self.visit_type,
+                    "next_step": "Ask the ASHA to say both name and MCP card number together. Do not reveal the missing identifier."}
+        return {"ok": True, "identity_verified": True,
+                "beneficiary": {k: b.get(k) for k in ("id", "name", "mcp_card", "village", "age", "type")},
                 "visit_type": self.visit_type, "previous_visits": b["visits"][:3]}
 
     async def _t_update_visit(self, **fields: Any) -> dict[str, Any]:
@@ -211,37 +316,52 @@ class ToolRouter:
             return {"ok": False, "error": "Identify the beneficiary first with get_beneficiary_history."}
         if self.saved_visit:
             return {"ok": False, "error": "This visit is already saved. Start a new visit for changes."}
-        if fields.get("visit_type"):
-            self.visit_type = fields.pop("visit_type")
+        if not self.identity_verified:
+            return {"ok": False, "error": "Verify patient name and MCP card before recording patient-specific measurements."}
+        expected_type = "hbnc" if self.beneficiary["type"] == "newborn" else "anc"
+        if fields.get("visit_type", expected_type) != expected_type:
+            return {"ok": False, "error": "Visit type does not match the verified beneficiary."}
+        fields.pop("visit_type", None)
+        allowed = next(d for d in declarations() if d.name == "update_visit").parameters.properties
+        if any(k not in allowed for k in fields):
+            self.invalidate_readback()
+            return {"ok": False, "error": "Unknown or protected visit field."}
+        # Never allow non-finite values or incorrect JSON types into the record.
+        if any(v is not None and not valid_field(allowed[k], v) for k, v in fields.items()):
+            self.invalidate_readback()
+            return {"ok": False, "error": "Invalid field type or enum; repeat the measurement."}
         changed = {k: v for k, v in fields.items() if v is not None}
-        self.draft.update(changed)
-        self.user_text_since_update = ""  # a new read-back and a new "haan" are needed after any change
-        self.tap_confirmed_by = None
+        actual = {k: v for k, v in changed.items() if k not in self.draft or self.draft[k] != v}
+        if actual:
+            self.draft.update(actual)
+            self.changed_revision()
         st = self.state()
         if st["risk_level"] == "emergency" and not self.alerted_emergency:
             self.alerted_emergency = True
             reasons = "; ".join(f["message"] for f in st["risk_flags"] if f["severity"] == "emergency")
             self.store.add_alert(self.beneficiary, "emergency", reasons, self.asha_id)
         self.store.publish("draft", {"visit": st})
-        guidance = ("Read back all fields and ask for confirmation." if st["complete"]
+        guidance = ("Call begin_readback and speak its exact text; ask for explicit save permission." if st["complete"]
                     else f"Ask only for: {', '.join(st['missing_fields'] + st['issues'])}.")
         if st["risk_level"] == "emergency":
             guidance = ("EMERGENCY signs present. The ANM has been alerted. Tell the ASHA calmly to arrange urgent "
                         "care now and ask 'Kya main 102 ambulance bulaun?'. When she says yes, CALL request_transport "
                         "immediately. Do not say the ambulance is on its way until request_transport returns ok. "
                         + guidance)
-        return {"ok": True, "updated": list(changed), **st, "next_step": guidance}
+        return {"ok": True, "updated": list(actual), "deduplicated": not bool(actual), **st, "next_step": guidance}
 
     async def _t_save_visit(self, confirmed: bool = False) -> dict[str, Any]:
         if self.saved_visit:
             return {"ok": True, "already_saved": True, "visit": self.saved_visit}
         st = self.state()
-        if not self.beneficiary or not st["complete"]:
+        if not self.beneficiary or not self.identity_verified or not st["complete"]:
             return {"ok": False, "error": "Visit is incomplete", "missing_fields": st["missing_fields"],
                     "issues": st["issues"]}
-        if not confirmed or not (self.user_confirmed() or self.tap_confirmed_by):
-            return {"ok": False, "error": "Not saved: the ASHA has not confirmed the read-back in her own words. "
-                                          "Read the fields back and wait for haan / theek hai."}
+        if confirmed is not True or not (self.user_confirmed() or self.tap_confirmed_by):
+            return {"ok": False, "error": "Not saved: complete the exact read-back and wait for explicit save permission."}
+        confirmed_revision = self.revision_token()
+        confirmed_by_tap = bool(self.tap_confirmed_by)
+        confirmation_text = f"tap by {self.tap_confirmed_by}" if confirmed_by_tap else self.user_text_since_update
         bundle = fhir.build_visit_bundle(self.beneficiary, self.draft, self.visit_type, st["risk_flags"],
                                          self.asha_id)
         refs = await self.store.fhir.transaction(bundle)
@@ -251,8 +371,10 @@ class ToolRouter:
                  "slots": dict(self.draft), "risk_level": st["risk_level"], "risk_flags": st["risk_flags"],
                  "bundle_id": bundle["id"], "encounter_id": encounter_id, "saved_at": fhir.now_iso(),
                  "asha_id": self.asha_id, "cost_rs": round(self.cost_rs, 2), "actions": [],
-                 "confirmed_via": "screen tap (offline note)" if self.tap_confirmed_by else "voice"}
+                 "confirmed_via": "screen tap (offline note)" if confirmed_by_tap else "voice",
+                 "confirmed_revision": confirmed_revision}
         self.saved_visit = visit
+        self.confirmation.invalidate()
         self.store.visits.append(visit)
         self.beneficiary["visits"].insert(0, {"date": visit["saved_at"][:10], "visit_type": self.visit_type,
                                               **{k: v for k, v in self.draft.items() if k != "beneficiary_id"}})
@@ -267,8 +389,7 @@ class ToolRouter:
                                  "; ".join(f["message"] for f in st["risk_flags"]), self.asha_id)
         self.store.log("visit_saved", visit_id=self.visit_id, beneficiary_id=self.beneficiary["id"],
                        risk=st["risk_level"], bundle_id=bundle["id"],
-                       confirmation=(f"tap by {self.tap_confirmed_by}" if self.tap_confirmed_by
-                                     else self.user_text_since_update[-80:]))
+                       confirmation=confirmation_text[-80:], revision=confirmed_revision)
         self.store.publish("visit_saved", {"visit": visit})
         nxt = ("High-risk: book a referral now, then send the SMS." if st["risk_level"] in ("high", "emergency")
                else "Tell the ASHA the visit is saved. Offer an ANC reminder SMS.")
@@ -292,8 +413,8 @@ class ToolRouter:
         return {"ok": True, "appointment": ref, "facility": facility, "start": appt["start"]}
 
     async def _t_request_transport(self, reason: str) -> dict[str, Any]:
-        if not self.beneficiary:
-            return {"ok": False, "error": "Identify the beneficiary first."}
+        if not self.beneficiary or not self.identity_verified:
+            return {"ok": False, "error": "Verify the beneficiary first."}
         if self.state()["risk_level"] not in ("high", "emergency"):
             return {"ok": False, "error": "Transport is only requested for high-risk or emergency flags."}
         sr = fhir.build_transport_request(self.beneficiary["id"], reason)
@@ -323,7 +444,7 @@ class ToolRouter:
         return {"ok": True, "sms_id": sms["id"], "followup_due": follow["due"]}
 
     async def _t_escalate_to_anm(self, reason: str) -> dict[str, Any]:
-        if not self.beneficiary:
+        if not self.beneficiary or not self.identity_verified:
             return {"ok": False, "error": "Identify the beneficiary first."}
         alert = self.store.add_alert(self.beneficiary, self.state()["risk_level"], reason, self.asha_id)
         return {"ok": True, "alert_id": alert["id"]}

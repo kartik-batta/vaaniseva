@@ -118,6 +118,7 @@ class LiveBridge:
         self.turn_started_audio = False
         self.resume_handle: str | None = None
         self.send_lock = asyncio.Lock()
+        self.typed_turn = False
 
     async def send_json(self, obj: dict[str, Any]) -> None:
         async with self.send_lock:
@@ -128,6 +129,7 @@ class LiveBridge:
             await self.ws.send_bytes(data)
 
     async def run(self, resume_handle: str | None = None) -> None:
+        self.router.invalidate_readback()
         session_cm = None
         for safe in (False, True):
             try:
@@ -151,6 +153,7 @@ class LiveBridge:
                 if t.exception() and not isinstance(t.exception(), (WebSocketDisconnect, asyncio.CancelledError)):
                     log.error("bridge task failed: %s", redact(repr(t.exception())))
         finally:
+            self.router.invalidate_readback()
             with contextlib.suppress(Exception):
                 await session_cm.__aexit__(None, None, None)
 
@@ -166,6 +169,7 @@ class LiveBridge:
                 data = json.loads(msg["text"])
                 kind = data.get("type")
                 if kind == "text":
+                    self.typed_turn = True
                     self.router.on_user_text(data["text"])
                     await session.send_realtime_input(text=data["text"])
                 elif kind == "audio_end":
@@ -183,25 +187,33 @@ class LiveBridge:
     async def handle(self, m: types.LiveServerMessage, session: Any) -> None:
         sc = m.server_content
         if sc is not None:
-            if sc.input_transcription and sc.input_transcription.text:
-                self.router.on_user_text(sc.input_transcription.text)
-                await self.send_json({"type": "transcript", "role": "user", "text": sc.input_transcription.text})
+            if sc.input_transcription:
+                fragment = sc.input_transcription.text or ""
+                if not self.typed_turn:
+                    self.router.on_user_text(fragment, final=getattr(sc.input_transcription, "finished", None) is True)
+                if fragment:
+                    await self.send_json({"type": "transcript", "role": "user", "text": fragment})
             if sc.output_transcription and sc.output_transcription.text:
+                self.router.on_agent_text(sc.output_transcription.text)
                 await self.send_json({"type": "transcript", "role": "agent", "text": sc.output_transcription.text})
             if sc.model_turn and sc.model_turn.parts:
                 for part in sc.model_turn.parts:
                     if part.inline_data and part.inline_data.data:
+                        self.router.on_agent_audio()
                         if not self.turn_started_audio:
                             self.turn_started_audio = True
                             self.turn += 1
                             await self.send_json({"type": "agent_audio_start", "turn": self.turn})
                         await self.send_bytes(part.inline_data.data)
             if sc.interrupted:
+                self.router.invalidate_readback()
                 self.turn_started_audio = False
-                await self.send_json({"type": "interrupted"})
+                await self.send_json({"type": "interrupted", "visit": self.router.state()})
             if sc.turn_complete:
+                self.router.on_turn_complete()
+                self.typed_turn = False
                 self.turn_started_audio = False
-                await self.send_json({"type": "turn_complete", "turn": self.turn})
+                await self.send_json({"type": "turn_complete", "turn": self.turn, "visit": self.router.state()})
 
         if m.tool_call and m.tool_call.function_calls:
             responses = []

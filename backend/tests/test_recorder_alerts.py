@@ -69,7 +69,7 @@ def test_ack_alert():
     c = TestClient(main.app)
     c.post("/api/demo/reset")
     v = "ack-visit"
-    c.post("/api/sim/tool", json={"visit_id": v, "name": "get_beneficiary_history", "args": {"query": "4471"}})
+    c.post("/api/sim/tool", json={"visit_id": v, "name": "get_beneficiary_history", "args": {"query": "Priya Devi MCP 4471"}, "user_text": "Priya Devi MCP 4471"})
     c.post("/api/sim/tool", json={"visit_id": v, "name": "update_visit", "args": {"danger_signs": ["convulsions"]}})
     alert = c.get("/api/dashboard").json()["alerts"][0]
     assert alert["severity"] == "emergency" and alert["status"] == "open"

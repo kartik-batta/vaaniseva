@@ -2,6 +2,7 @@ import pytest
 
 from app.store import Store
 from app.tools import ToolRouter
+from safety_helpers import identify, complete_readback
 
 
 @pytest.fixture
@@ -10,7 +11,7 @@ def router(tmp_path):
 
 
 async def fill_priya(router):
-    r = await router.call("get_beneficiary_history", {"query": "Priya Devi"})
+    r = await identify(router)
     assert r["ok"] and r["visit_type"] == "anc" and r["previous_visits"]
     return await router.call("update_visit", {"gestational_weeks": 28, "bp_systolic": 140, "bp_diastolic": 90,
                                               "hb_g_dl": 7.2, "oedema": True, "danger_signs": ["severe_headache"]})
@@ -28,6 +29,7 @@ async def test_save_requires_spoken_confirmation(router):
     await router.call("update_visit", {"weight_kg": 56})
     r = await router.call("save_visit", {"confirmed": True})
     assert not r["ok"], "model claimed confirmation but ASHA said nothing"
+    await complete_readback(router)
     router.on_user_text("haan, save karo")
     r = await router.call("save_visit", {"confirmed": True})
     assert r["ok"] and r["saved"] and r["fhir_resources"] >= 5
@@ -36,7 +38,8 @@ async def test_save_requires_spoken_confirmation(router):
 async def test_negation_after_yes_blocks_save(router):
     await fill_priya(router)
     await router.call("update_visit", {"weight_kg": 56})
-    router.on_user_text("haan... nahi ruko")
+    await complete_readback(router)
+    router.on_user_text("haan save karo... nahi ruko")
     r = await router.call("save_visit", {"confirmed": True})
     assert not r["ok"]
 
@@ -44,21 +47,24 @@ async def test_negation_after_yes_blocks_save(router):
 async def test_correction_resets_confirmation(router):
     await fill_priya(router)
     await router.call("update_visit", {"weight_kg": 56})
-    router.on_user_text("haan")
+    await complete_readback(router)
+    router.on_user_text("haan save karo")
     await router.call("update_visit", {"bp_systolic": 150, "bp_diastolic": 100})
     r = await router.call("save_visit", {"confirmed": True})
     assert not r["ok"], "a correction must require a fresh confirmation"
-    router.on_user_text("theek hai")
+    await complete_readback(router)
+    router.on_user_text("theek hai save karo")
     r = await router.call("save_visit", {"confirmed": True})
     assert r["ok"]
     assert router.saved_visit["slots"]["bp_systolic"] == 150
 
 
 async def test_devanagari_and_tamil_confirmations(tmp_path):
-    for word in ("हाँ सेव करो", "சரி"):
+    for word in ("हाँ सेव करो", "சரி சேவ் பண்ணுங்க"):
         router = ToolRouter(Store(tmp_path), visit_id=f"v-{word}")
         await fill_priya(router)
         await router.call("update_visit", {"weight_kg": 56})
+        await complete_readback(router)
         router.on_user_text(word)
         assert (await router.call("save_visit", {"confirmed": True}))["ok"]
 
@@ -66,7 +72,8 @@ async def test_devanagari_and_tamil_confirmations(tmp_path):
 async def test_referral_sms_and_alerts_after_save(router):
     await fill_priya(router)
     await router.call("update_visit", {"weight_kg": 56})
-    router.on_user_text("haan")
+    await complete_readback(router)
+    router.on_user_text("haan save karo")
     await router.call("save_visit", {"confirmed": True})
     r = await router.call("book_referral", {"facility": "PHC", "urgency": "today", "reason": "High BP"})
     assert r["ok"] and r["appointment"].startswith("Appointment/")
@@ -85,7 +92,7 @@ async def test_actions_refused_before_save(router):
 
 
 async def test_emergency_auto_alerts_anm_and_allows_transport(router):
-    await router.call("get_beneficiary_history", {"query": "4471"})
+    await identify(router)
     await router.call("update_visit", {"danger_signs": ["vaginal_bleeding"]})
     assert any(a["severity"] == "emergency" for a in router.store.alerts)
     r = await router.call("request_transport", {"reason": "Bleeding"})
@@ -93,13 +100,13 @@ async def test_emergency_auto_alerts_anm_and_allows_transport(router):
 
 
 async def test_transport_refused_without_risk(router):
-    await router.call("get_beneficiary_history", {"query": "Meena"})
+    await identify(router, "Meena Kumari", "5102")
     r = await router.call("request_transport", {"reason": "none"})
     assert not r["ok"]
 
 
 async def test_duplicate_calls_are_deduplicated(router):
-    await router.call("get_beneficiary_history", {"query": "Priya"})
+    await identify(router)
     await router.call("update_visit", {"weight_kg": 56})
     r = await router.call("update_visit", {"weight_kg": 56})
     assert r.get("deduplicated")

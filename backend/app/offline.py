@@ -98,23 +98,29 @@ class OfflineNotes:
             note.update(status="failed", error=f"Extraction failed: {redact(exc)[:200]}")
             return self.view(note)
         note["transcript"] = data.get("transcript", "")
+        router.on_user_text(note["transcript"])
         found = await router.call("get_beneficiary_history", {"query": data.get("beneficiary_query", "")})
-        if not found.get("ok"):
-            note.update(status="failed", error=found.get("error"))
+        if not found.get("ok") or not found.get("identity_verified"):
+            note.update(status="failed", error=found.get("error") or "Repeat the beneficiary name and MCP card in the note.")
             return self.view(note)
         fields = {k: v for k, v in data.items() if k in self.VISIT_FIELDS and v not in (None, "", [])}
         note["extracted_fields"] = sorted(fields)
         note["model_keys"] = sorted(data)
-        await router.call("update_visit", fields)
+        updated = await router.call("update_visit", fields)
+        if not updated.get("ok"):
+            note.update(status="failed", error=updated.get("error"))
+            return self.view(note)
         note["status"] = "needs_review"
         self.store.log("offline_note_ingested", note_id=note_id, visit_id=visit_id, asha_id=asha_id,
                        fields=sorted(fields))
         return self.view(note)
 
-    async def confirm(self, note_id: str, by: str) -> dict[str, Any]:
+    async def confirm(self, note_id: str, by: str, revision: str) -> dict[str, Any]:
         note = self.notes[note_id]
         router = self.get_router(note["visit_id"], note["asha_id"])
-        result = await router.confirm_by_tap(by)
+        if note["status"] not in {"needs_review", "saved"}:
+            return {"result": {"ok": False, "error": "Note is not ready for review."}, "note": self.view(note)}
+        result = await router.confirm_by_tap(by, revision)
         if result.get("ok"):
             note["status"] = "saved"
             (self.folder / f"{note_id}.wav").unlink(missing_ok=True)  # raw audio deleted after confirmation
