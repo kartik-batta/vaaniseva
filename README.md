@@ -52,7 +52,7 @@ cp .env.example .env            # add GEMINI_API_KEY
 cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-uvicorn app.main:app --reload --port 8000
+APP_LOCAL_DEV=true uvicorn app.main:app --reload --port 8000
 
 # frontend (new terminal)
 cd frontend
@@ -101,7 +101,9 @@ Results go to `eval/results/smoke_<time>.json`. Put the first working model in `
 | `TRANSCRIPTION_CUSTOM_VOCAB` | `true` | Health terms and names for input transcription |
 | `FHIR_BACKEND` | `local` | `gcp` plus `FHIR_STORE_PATH` for Cloud Healthcare API |
 | `OFFLINE_MODEL` | `gemini-flash-latest` | Non-live model that extracts fields from offline voice notes |
-| `APP_ACCESS_CODE` | empty | When set, every API call and the live WebSocket need this code; the app asks for it once |
+| `APP_ACCESS_CODE` | empty | ASHA login code; secured API fails closed without a configured code |
+| `APP_ANM_ACCESS_CODE` / `APP_ADMIN_ACCESS_CODE` | empty | Distinct optional role codes; no privilege if absent |
+| `APP_LOCAL_DEV` | false | Explicit loopback-only local test mode; disabled on Cloud Run |
 | `AGENT_LANGUAGE` | `hi-IN` | Default conversation language; the console can switch to `ta-IN` or `en-IN` per visit |
 
 If the model rejects an optional feature (custom vocabulary, compression, thinking), the bridge retries once with a minimal config.

@@ -1,4 +1,3 @@
-import { getCode } from './access.js'
 
 // Browser side of the voice loop: mic capture, playback, client VAD, latency metrics and reconnect.
 
@@ -63,13 +62,14 @@ export class LiveSession {
     const resume = sessionStorage.getItem(this.resumeKey)
     const qs = new URLSearchParams({ visit: this.visitId, asha: this.ashaId, lang: this.lang })
     if (resume) qs.set('resume', resume)
-    if (getCode()) qs.set('code', getCode())
     this.onStatus(this.retries ? 'reconnecting' : 'connecting')
     const ws = new WebSocket(`${proto}://${location.host}/ws/live?${qs}`)
     ws.binaryType = 'arraybuffer'
     ws.onmessage = (e) => this.onMessage(e.data)
     ws.onclose = (e) => {
       if (this.stopped) return this.onStatus('stopped')
+      if (e.code === 4401) { window.dispatchEvent(new Event('vaaniseva-auth-required')); return this.onStatus('disconnected') }
+      if (e.code === 4403) sessionStorage.removeItem(this.resumeKey)
       if (this.retries < 3) {
         this.retries += 1
         setTimeout(() => this.connect(), 500 * this.retries)
