@@ -3,6 +3,8 @@ import VoiceConsole from './components/VoiceConsole.jsx'
 import Dashboard from './components/Dashboard.jsx'
 import Recorder from './components/Recorder.jsx'
 import VoiceNotes from './components/VoiceNotes.jsx'
+import AccessGate from './components/AccessGate.jsx'
+import ErrorBoundary from './components/ErrorBoundary.jsx'
 
 export default function App() {
   const [tab, setTab] = useState('voice')
@@ -23,7 +25,8 @@ export default function App() {
           <button className={tab === 'rec' ? 'active' : ''} onClick={() => setTab('rec')}>Benchmark recorder</button>
         </nav>
       </header>
-      <main>{{ voice: <VoiceConsole />, notes: <VoiceNotes />, dash: <Dashboard />, rec: <Recorder /> }[tab]}</main>
+      <main><ErrorBoundary key={tab}>{{ voice: <VoiceConsole />, notes: <VoiceNotes />, dash: <Dashboard />, rec: <Recorder /> }[tab]}</ErrorBoundary></main>
+      <AccessGate />
       <footer className="foot">Prototype with synthetic data. Risk flags come from rules, not the AI; a medical officer makes every clinical decision.</footer>
     </div>
   )

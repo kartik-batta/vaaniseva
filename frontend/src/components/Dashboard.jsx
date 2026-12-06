@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
+import { withCode } from '../lib/access.js'
 
 const fmt = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
 
 export default function Dashboard() {
   const [d, setD] = useState(null)
   const [filter, setFilter] = useState('all')
-  const load = () => fetch('/api/dashboard').then((r) => r.json()).then(setD).catch(() => {})
+  const load = () => fetch('/api/dashboard').then((r) => (r.ok ? r.json() : null)).then((x) => { if (x) setD(x) }).catch(() => {})
   useEffect(() => {
     load()
-    const es = new EventSource('/api/events')
+    const es = new EventSource(withCode('/api/events'))
     es.onmessage = () => load()
     const t = setInterval(load, 10000)
     return () => { es.close(); clearInterval(t) }

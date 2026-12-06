@@ -6,3 +6,6 @@
 .env
 eval/audio
 eval/results
+eval/audio_human
+eval/audio_tts
+gha-creds-*.json

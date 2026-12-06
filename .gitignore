@@ -13,3 +13,4 @@ eval/audio_tts/
 eval/noise/
 server.log
 smoke.txt
+gha-creds-*.json

@@ -1,0 +1,15 @@
+# Files never uploaded by `gcloud run deploy --source .`
+.git/
+.github/
+**/node_modules/
+**/dist/
+**/__pycache__/
+**/.pytest_cache/
+.env
+gha-creds-*.json
+eval/audio/
+eval/audio_tts/
+eval/audio_human/
+eval/results/
+eval/noise/
+data/

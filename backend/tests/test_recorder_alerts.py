@@ -27,20 +27,28 @@ def client(tmp_path, monkeypatch):
 
 def test_upload_and_list_recordings(client):
     c, root = client
-    assert c.get("/api/eval/tasks").json()[0]["recorded"] == [False, False]
-    r = c.post("/api/eval/audio/anc-test/1?speaker=SPK-02", content=wav_bytes())
+    assert c.get("/api/eval/tasks?speaker=spk-02").json()[0]["recorded"] == [False, False]
+    assert c.post("/api/eval/audio/anc-test/1?speaker=SPK-02", content=wav_bytes()).status_code == 400, "no consent"
+    r = c.post("/api/eval/audio/anc-test/1?speaker=SPK-02&consent=true", content=wav_bytes())
     assert r.status_code == 200, r.text
-    assert (root / "audio" / "anc-test" / "1.wav").is_file()
-    meta = json.loads((root / "audio" / "anc-test" / "1.json").read_text())
-    assert meta["speaker"] == "spk-02" and meta["text"] == "haan"
-    assert c.get("/api/eval/tasks").json()[0]["recorded"] == [False, True]
+    folder = root / "audio_human" / "spk-02" / "anc-test"
+    assert (folder / "1.wav").is_file()
+    meta = json.loads((folder / "1.json").read_text())
+    assert meta["speaker"] == "spk-02" and meta["text"] == "haan" and meta["consent"]
+    assert c.get("/api/eval/tasks?speaker=spk-02").json()[0]["recorded"] == [False, True]
+    assert c.get("/api/eval/tasks?speaker=spk-03").json()[0]["recorded"] == [False, False], "speakers are separate"
+    z = c.get("/api/eval/recordings.zip?speaker=spk-02")
+    import zipfile
+    names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
+    assert z.status_code == 200 and sorted(names) == ["spk-02/anc-test/1.json", "spk-02/anc-test/1.wav"]
+    assert c.get("/api/eval/recordings.zip?speaker=nobody").status_code == 404
 
 
 @pytest.mark.parametrize("path,body,code", [
-    ("/api/eval/audio/unknown/0", None, 404),
-    ("/api/eval/audio/anc-test/5", None, 400),
-    ("/api/eval/audio/anc-test/0?speaker=a/b", None, 400),
-    ("/api/eval/audio/anc-test/0", b"not a wav", 400),
+    ("/api/eval/audio/unknown/0?consent=true", None, 404),
+    ("/api/eval/audio/anc-test/5?consent=true", None, 400),
+    ("/api/eval/audio/anc-test/0?speaker=a/b&consent=true", None, 400),
+    ("/api/eval/audio/anc-test/0?consent=true", b"not a wav", 400),
 ])
 def test_upload_rejects_bad_input(client, path, body, code):
     c, _ = client
@@ -49,7 +57,7 @@ def test_upload_rejects_bad_input(client, path, body, code):
 
 def test_path_traversal_is_refused(client):
     c, root = client
-    r = c.post("/api/eval/audio/..%2F..%2Fetc/0", content=wav_bytes())
+    r = c.post("/api/eval/audio/..%2F..%2Fetc/0?consent=true", content=wav_bytes())
     assert r.status_code in (404, 405)  # 405 when the built SPA catch-all route is mounted
     # where a successful traversal from <eval_dir>/audio/../../etc would have written
     assert not (root.parent / "etc" / "0.wav").exists()

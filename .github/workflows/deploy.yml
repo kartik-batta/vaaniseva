@@ -1,0 +1,84 @@
+# Deploys VaaniSeva to Cloud Run from main, using keyless Workload Identity Federation.
+# One-time setup: run deploy/setup_github_deploy.sh in Google Cloud Shell, then add the four
+# GCP_* repository variables it prints. No cloud key is stored in GitHub.
+name: Deploy to Cloud Run
+
+on:
+  workflow_dispatch:
+    inputs:
+      public:
+        description: "Reachable by URL (still protected by the access code)"
+        type: boolean
+        default: true
+      model:
+        description: "Gemini Live model"
+        default: "gemini-3.8-live"
+
+permissions:
+  contents: read
+  id-token: write   # lets the job request a GitHub OIDC token for Google's federation
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check setup
+        env:
+          GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+          GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
+          MODEL: ${{ github.event.inputs.model }}
+        run: |
+          for v in GCP_PROJECT GCP_WIF_PROVIDER GCP_DEPLOY_SA; do
+            if [ -z "${!v}" ]; then
+              echo "::error::Repository variable $v is missing. Run deploy/setup_github_deploy.sh in Cloud Shell first."
+              exit 1
+            fi
+          done
+          printf '%s' "$MODEL" | grep -Eq '^[A-Za-z0-9._-]{3,80}$' || { echo "::error::invalid model name"; exit 1; }
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT }}
+          REGION: ${{ vars.GCP_REGION || 'asia-south1' }}
+          GEMINI_LIVE_MODEL: ${{ github.event.inputs.model }}
+          ALLOW_PUBLIC: ${{ github.event.inputs.public }}
+          DEPLOY_ONLY: "true"
+        run: |
+          # The auth step's credentials file must never be uploaded with the source.
+          grep -q 'gha-creds' .gcloudignore || { echo "::error::.gcloudignore must exclude gha-creds-*.json"; exit 1; }
+          ./deploy/cloud_run.sh | tee deploy.txt
+
+      - name: Check health and publish the URL
+        env:
+          PUBLIC: ${{ github.event.inputs.public }}
+        run: |
+          url=$(grep -Eo 'https://[^ ]+\.run\.app' deploy.txt | head -n1)
+          echo "### VaaniSeva deployed" >> "$GITHUB_STEP_SUMMARY"
+          echo "URL: $url (enter the team access code when asked)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$PUBLIC" = "true" ]; then
+            for i in $(seq 1 10); do curl -sf "$url/api/health" && break; sleep 6; done
+            curl -sf "$url/api/health" > /dev/null && echo "Health check: OK" >> "$GITHUB_STEP_SUMMARY"
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$url/api/dashboard")
+            echo "Unauthenticated API call returns HTTP $code (expected 401)" >> "$GITHUB_STEP_SUMMARY"
+            [ "$code" = "401" ] || { echo "::error::API is reachable without the access code"; exit 1; }
+          fi

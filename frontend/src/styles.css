@@ -125,3 +125,6 @@ main { flex: 1; padding: 16px; max-width: 1440px; width: 100%; margin: 0 auto; }
 .rec.on { background: var(--maroon); }
 .rec:disabled { opacity: 0.4; }
 .lang { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; padding: 0 8px; font: inherit; color: var(--navy); background: #fff; }
+.gate { position: fixed; inset: 0; background: rgba(15, 16, 22, 0.55); display: grid; place-items: center; z-index: 10; padding: 16px; }
+.gate-card { width: min(380px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.gate-card input { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; font: inherit; }
