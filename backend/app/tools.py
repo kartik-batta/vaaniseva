@@ -185,6 +185,7 @@ class ToolRouter:
             "draft": self.draft,
             "saved": self.saved_visit is not None,
             "confirmed_via": (self.saved_visit or {}).get("confirmed_via"),
+            "bundle_id": (self.saved_visit or {}).get("bundle_id"),
             **a.to_dict(),
         }
 

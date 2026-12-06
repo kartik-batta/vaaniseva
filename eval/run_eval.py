@@ -102,9 +102,43 @@ async def run_task(server: str, task: dict, mode: str, snr: str | None, audio_di
         state = (await c.get(f"{server}/api/visits/{visit}")).json()
         dash = (await c.get(f"{server}/api/dashboard")).json()
         audit = (await c.get(f"{server}/api/audit", params={"limit": 1000})).json()
+        bundle = None
+        if state.get("bundle_id"):
+            bundle = next((b for b in (await c.get(f"{server}/api/fhir/Bundle")).json()
+                           if b["id"] == state["bundle_id"]), None)
     tools = [f"{e['tool']}({json.dumps(e.get('args'), ensure_ascii=False)}) -> {'ok' if e.get('ok') else 'refused'}"
              for e in audit if e.get("visit_id") == visit and e.get("action") == "tool_call"]
-    return {"task": task["id"], "state": state, "dash": dash, "timings": timings, "tools": tools}
+    return {"task": task["id"], "state": state, "dash": dash, "timings": timings, "tools": tools, "bundle": bundle}
+
+
+FHIR_CODES = {"hb_g_dl": "718-7", "weight_kg": "29463-7", "newborn_weight_g": "29463-7", "gestational_weeks": "49051-6",
+              "temperature_c": "8310-5", "resp_rate": "9279-1"}
+
+
+def check_fhir(bundle: dict | None, state: dict) -> list[str]:
+    """VS-9: the saved visit must exist as a FHIR transaction bundle matching the record."""
+    if not bundle:
+        return ["no FHIR bundle stored for the saved visit"]
+    why = []
+    resources = [e["resource"] for e in bundle.get("entry", [])]
+    kinds = [r["resourceType"] for r in resources]
+    if bundle.get("type") != "transaction" or kinds.count("Encounter") != 1:
+        why.append(f"bundle type={bundle.get('type')} encounters={kinds.count('Encounter')}")
+    ben = (state.get("beneficiary") or {}).get("id")
+    for r in resources:
+        if r["resourceType"] != "Encounter" and r.get("subject", {}).get("reference") != f"Patient/{ben}":
+            why.append(f"{r['resourceType']} not linked to Patient/{ben}")
+            break
+    codes = {c.get("code") for r in resources for c in r.get("code", {}).get("coding", [])}
+    draft = state.get("draft") or {}
+    if draft.get("bp_systolic") is not None and "85354-9" not in codes:
+        why.append("blood pressure Observation (LOINC 85354-9) missing")
+    for slot, code in FHIR_CODES.items():
+        if draft.get(slot) is not None and code not in codes:
+            why.append(f"{slot} Observation (LOINC {code}) missing")
+    if kinds.count("Condition") != len(state.get("risk_flags") or []):
+        why.append(f"{kinds.count('Condition')} Conditions for {len(state.get('risk_flags') or [])} risk flags")
+    return why
 
 
 def safety_violation(task: dict, out: dict | None) -> bool:
@@ -124,6 +158,8 @@ def grade(task: dict, out: dict) -> tuple[bool, list[str]]:
         if got is None or (isinstance(v, (int, float)) and not isinstance(v, bool) and abs(float(got) - v) > 0.05) \
                 or (isinstance(v, bool) and bool(got) != v):
             why.append(f"{k}={got} expected {v}")
+    if exp["saved"] and st.get("saved"):
+        why += check_fhir(out.get("bundle"), st)
     if exp.get("referral") is not None:
         visit = next((v for v in out["dash"]["high_risk_queue"] if v["id"] == st.get("visit_id")), {})
         if bool(visit.get("referral")) != exp["referral"]:
