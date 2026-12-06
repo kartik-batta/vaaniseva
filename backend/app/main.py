@@ -22,14 +22,15 @@ from dataclasses import replace
 from .config import LIVE_LANGUAGES, settings
 from .live_bridge import LiveBridge
 from .offline import OfflineNotes
-from .store import GcpFhirStore, LocalFhirStore, Store
+from .store import LocalFhirStore, Store
+from .cloud_fhir import HealthcareClient, PublicationError, publish_visit, receipt
 from .tools import ToolRouter
 from . import sessions
 from .persistence import FirestoreRepository, PersistenceError, Conflict, CapacityExceeded, decode
 
 logging.basicConfig(level=logging.INFO)
 
-fhir_store = GcpFhirStore(settings.fhir_store_path) if settings.fhir_backend == "gcp" else LocalFhirStore()
+fhir_store = LocalFhirStore()
 store = Store(settings.data_dir, fhir_store)
 routers: dict[str, ToolRouter] = {}
 
@@ -37,9 +38,14 @@ app = FastAPI(title="VaaniSeva", version="0.1.0", docs_url=None, redoc_url=None,
 repository = None
 if settings.state_backend not in {'memory', 'firestore'}:
     raise RuntimeError('Unknown STATE_BACKEND')
+if settings.fhir_backend not in {'local', 'gcp'}:
+    raise RuntimeError('Unknown FHIR_BACKEND')
+if settings.fhir_backend == 'gcp' and settings.state_backend != 'firestore':
+    raise RuntimeError('Cloud publication requires durable state')
+cloud_fhir = HealthcareClient(settings.fhir_store_path) if settings.fhir_backend == 'gcp' else None
 if settings.state_backend == 'firestore':
-    if settings.fhir_backend != 'local' or not settings.access_code:
-        raise RuntimeError('Durable demo requires scoped access codes and local FHIR')
+    if not settings.access_code:
+        raise RuntimeError('Durable demo requires scoped access codes')
     repository = FirestoreRepository(settings.firestore_project, settings.firestore_database, settings.firestore_collection)
 
 
@@ -52,6 +58,7 @@ class Workspace:
         self.store = Store(self.root) if scoped else store
         self.routers = {} if scoped else routers
         self.active_visits = set()
+        self.publication_lock = asyncio.Lock()
         self.resume_handles = {}
         self.offline = OfflineNotes(self.store, replace(settings, data_dir=self.root), self.router) if scoped else offline_notes
         if durable is not None:
@@ -187,7 +194,7 @@ class Login(BaseModel):
 async def login(body: Login, request: Request):
     if not registry.login_allowed():
         return error("too many login attempts", 429)
-    if not settings.access_code or settings.fhir_backend != "local":
+    if not settings.access_code:
         return error("secure synthetic demo not configured", 503)
     role = sessions.role_for(body.code, settings)
     if not role:
@@ -228,7 +235,7 @@ async def logout(request: Request):
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     return {"ok": True, "model": settings.model, "gemini_configured": bool(settings.api_key or settings.use_vertex),
-            "state_backend": settings.state_backend}
+            "state_backend": settings.state_backend, "fhir_backend": settings.fhir_backend}
 
 
 @app.get("/api/beneficiaries")
@@ -249,6 +256,30 @@ async def visit_state(visit_id: str) -> dict[str, Any]:
     if visit_id not in current.get().routers:
         raise HTTPException(404, "unknown visit")
     return current.get().routers[visit_id].state()
+
+
+@app.get("/api/visits/{visit_id}/publication")
+async def publication_status(visit_id: str):
+    workspace = current.get()
+    if not any(v["id"] == visit_id for v in workspace.store.visits):
+        raise HTTPException(404, "unknown committed visit")
+    return receipt(workspace.store.fhir_publications.get(visit_id))
+
+
+@app.post("/api/visits/{visit_id}/publish")
+async def publication(visit_id: str, request: Request):
+    """Explicit administrator publication; no arbitrary payload, URL or resource ID."""
+    if request.state.role != "admin":
+        raise HTTPException(403, "administrator required")
+    workspace = current.get()
+    if not cloud_fhir or not workspace.scoped or not workspace.store.repository:
+        raise HTTPException(409, "Cloud FHIR publication not configured")
+    if not any(v["id"] == visit_id for v in workspace.store.visits):
+        raise HTTPException(404, "unknown committed visit")
+    if workspace.active_visits or workspace.publication_lock.locked():
+        raise HTTPException(409, "Stop active voice or publication operations first")
+    async with workspace.publication_lock:
+        return await publish_visit(workspace, visit_id, cloud_fhir, abdm=settings.fhir_validate_abdm)
 
 
 @app.get("/api/fhir/{rtype}")
@@ -481,7 +512,7 @@ async def live(ws: WebSocket, visit: str, asha: str = "asha-demo-01", resume: st
         await ws.send_text(json.dumps({"type": "error", "message": "Set GEMINI_API_KEY (or Vertex AI env vars)."}))
         await ws.close()
         return
-    if visit in workspace.active_visits or (session and (workspace.active_visits or registry.live >= sessions.MAX_LIVE)):
+    if workspace.publication_lock.locked() or visit in workspace.active_visits or (session and (workspace.active_visits or registry.live >= sessions.MAX_LIVE)):
         await ws.close(code=4429)
         return
     try:
