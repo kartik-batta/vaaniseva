@@ -95,11 +95,19 @@ class Conversation:
             await asyncio.sleep(0.05)
         return None
 
-    async def settle(self, quiet_s: float = 3.0, timeout: float = 30.0) -> None:
-        """Wait until the agent has been silent (no events) for `quiet_s`."""
-        end = time.perf_counter() + timeout
+    async def settle(self, quiet_s: float = 3.0, timeout: float = 30.0, reply_timeout: float = 15.0) -> None:
+        """Wait for the agent to start replying, then until it has been silent for `quiet_s`.
+
+        Without the first wait, a slow first reply looks like silence and the caller moves on
+        before the model has answered.
+        """
+        start = time.perf_counter()
+        n0 = len(self.events)
+        while len(self.events) == n0 and time.perf_counter() - start < reply_timeout:
+            await asyncio.sleep(0.1)
+        end = start + timeout
         while time.perf_counter() < end:
-            last = self.events[-1][0] if self.events else 0
+            last = self.events[-1][0] if self.events else start
             if time.perf_counter() - last > quiet_s:
                 return
             await asyncio.sleep(0.2)
