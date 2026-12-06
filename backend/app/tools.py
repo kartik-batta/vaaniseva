@@ -219,8 +219,10 @@ class ToolRouter:
         guidance = ("Read back all fields and ask for confirmation." if st["complete"]
                     else f"Ask only for: {', '.join(st['missing_fields'] + st['issues'])}.")
         if st["risk_level"] == "emergency":
-            guidance = ("EMERGENCY signs present. Tell the ASHA calmly to arrange urgent care now and offer to "
-                        "request 102 transport. The ANM has been alerted. " + guidance)
+            guidance = ("EMERGENCY signs present. The ANM has been alerted. Tell the ASHA calmly to arrange urgent "
+                        "care now and ask 'Kya main 102 ambulance bulaun?'. When she says yes, CALL request_transport "
+                        "immediately. Do not say the ambulance is on its way until request_transport returns ok. "
+                        + guidance)
         return {"ok": True, "updated": list(changed), **st, "next_step": guidance}
 
     async def _t_save_visit(self, confirmed: bool = False) -> dict[str, Any]:

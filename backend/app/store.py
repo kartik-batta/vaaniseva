@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import re
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,7 +17,7 @@ from typing import Any
 from .fhir import new_id, now_iso
 
 SEED_BENEFICIARIES: list[dict[str, Any]] = [
-    {"id": "ben-4471", "name": "Priya Devi", "mcp_card": "4471", "village": "Rampur", "age": 24,
+    {"id": "ben-4471", "name": "Priya Devi", "aliases": ["प्रिया देवी", "प्रिया", "பிரியா"], "mcp_card": "4471", "village": "Rampur", "age": 24,
      "type": "pregnant", "lmp_weeks_at_registration": 8, "phone": "+91-90000-04471", "language": "hi",
      "visits": [
          {"date": "2026-11-05", "visit_type": "anc", "gestational_weeks": 24, "bp_systolic": 124, "bp_diastolic": 80,
@@ -24,13 +25,14 @@ SEED_BENEFICIARIES: list[dict[str, Any]] = [
          {"date": "2026-10-06", "visit_type": "anc", "gestational_weeks": 20, "bp_systolic": 118, "bp_diastolic": 76,
           "hb_g_dl": 10.2, "weight_kg": 52, "oedema": False},
      ]},
-    {"id": "ben-3820", "name": "Rekha Kumari", "mcp_card": "3820", "village": "Rampur", "age": 29,
+    {"id": "ben-3820", "name": "Rekha Kumari", "aliases": ["रेखा कुमारी", "रेखा", "ரேகா"], "mcp_card": "3820", "village": "Rampur", "age": 29,
      "type": "pregnant", "phone": "+91-90000-03820", "language": "hi",
      "visits": [{"date": "2026-11-20", "visit_type": "anc", "gestational_weeks": 32, "bp_systolic": 130,
                  "bp_diastolic": 84, "hb_g_dl": 7.4, "weight_kg": 58, "oedema": False}]},
-    {"id": "ben-5102", "name": "Meena Kumari", "mcp_card": "5102", "village": "Sonpur", "age": 21,
+    {"id": "ben-5102", "name": "Meena Kumari", "aliases": ["मीना कुमारी", "मीना", "மீனா"], "mcp_card": "5102", "village": "Sonpur", "age": 21,
      "type": "pregnant", "phone": "+91-90000-05102", "language": "hi", "visits": []},
-    {"id": "ben-7730", "name": "Lakshmi (baby of)", "mcp_card": "7730", "village": "Thiruvallur", "age": 0,
+    {"id": "ben-7730", "name": "Lakshmi (baby of)", "aliases": ["லட்சுமி", "லக்ஷ்மி", "लक्ष्मी", "laxmi"],
+     "mcp_card": "7730", "village": "Thiruvallur", "age": 0,
      "type": "newborn", "mother": "Lakshmi S", "phone": "+91-90000-07730", "language": "ta",
      "visits": [{"date": "2026-11-30", "visit_type": "hbnc", "newborn_age_days": 3, "newborn_weight_g": 2600,
                  "temperature_c": 36.8, "breastfeeding_ok": True}]},
@@ -122,15 +124,17 @@ class Store:
             self.fhir.resources = {}
 
     def find_beneficiary(self, query: str) -> dict[str, Any] | None:
+        """Match by MCP card number (any digit run, any script's digits) or by name / alias in any script."""
         q = (query or "").strip().lower()
         if not q:
             return None
-        digits = "".join(ch for ch in q if ch.isdigit())
+        numbers = {str(int(run)) for run in re.findall(r"\d+", q)}  # int() also reads Devanagari/Tamil digits
         for b in self.beneficiaries.values():
-            if digits and digits == b["mcp_card"]:
+            if b["mcp_card"] in numbers:
                 return b
         for b in self.beneficiaries.values():
-            if q in b["name"].lower() or b["name"].lower().split()[0] in q:
+            names = [b["name"].lower(), b["name"].lower().split()[0], *[a.lower() for a in b.get("aliases", [])]]
+            if any(n in q or (len(q) >= 3 and q in n) for n in names if len(n) >= 3):
                 return b
         return None
 

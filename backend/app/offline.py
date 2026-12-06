@@ -26,10 +26,12 @@ She may speak Hindi, Hinglish, Tamil, Tanglish or another Indian language, with 
 
 Return JSON only:
 - transcript: what she said, in the script she used
-- beneficiary_query: the mother's or baby's name, or the MCP card number, exactly as said
+- beneficiary_query: ONLY the MCP card number if she said one (digits, e.g. "3820"), otherwise only the name.
+  No other words.
 - visit_type: "anc" for a pregnancy visit, "hbnc" for a newborn visit
 - every visit field she clearly stated. If she corrected a value, use the corrected one.
-  Leave out anything she did not say. Never guess.
+  Hindi numbers that sound alike: saat = 7, saath = 60, sattar = 70; chhappan = 56.
+  Use null for every field she did not say. Never guess.
 """
 
 Generate = Callable[..., Awaitable[Any]]
@@ -38,15 +40,19 @@ Generate = Callable[..., Awaitable[Any]]
 def extraction_schema() -> types.Schema:
     update = next(d for d in declarations() if d.name == "update_visit")
     props = copy.deepcopy(update.parameters.properties)
+    # Structured output only reliably fills *required* keys, so every visit field is required but
+    # nullable: the model must answer each one, with null when the ASHA did not say it.
+    for schema in props.values():
+        schema.nullable = True
     props["transcript"] = types.Schema(type="STRING", description="Verbatim transcript")
     props["beneficiary_query"] = types.Schema(type="STRING", description="Name or MCP card number as said")
-    return types.Schema(type="OBJECT", properties=props, required=["transcript", "beneficiary_query"])
+    return types.Schema(type="OBJECT", properties=props, required=list(props))
 
 
 def default_generate(s: Settings) -> Generate:
-    from google import genai
+    from .genai_client import make_client
 
-    client = genai.Client(vertexai=True) if s.use_vertex else genai.Client(api_key=s.api_key)
+    client = make_client(s.api_key, s.use_vertex)
     return client.aio.models.generate_content
 
 
@@ -97,6 +103,8 @@ class OfflineNotes:
             note.update(status="failed", error=found.get("error"))
             return self.view(note)
         fields = {k: v for k, v in data.items() if k in self.VISIT_FIELDS and v not in (None, "", [])}
+        note["extracted_fields"] = sorted(fields)
+        note["model_keys"] = sorted(data)
         await router.call("update_visit", fields)
         note["status"] = "needs_review"
         self.store.log("offline_note_ingested", note_id=note_id, visit_id=visit_id, asha_id=asha_id,

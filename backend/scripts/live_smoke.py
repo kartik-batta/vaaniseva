@@ -26,12 +26,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from google.genai import types  # noqa: E402
 
 from app.config import settings  # noqa: E402
+from app.genai_client import live_models, make_client  # noqa: E402
 from app.live_bridge import INPUT_MIME, build_config, default_connect  # noqa: E402
 from app.security import redact  # noqa: E402
 from app.store import Store  # noqa: E402
 from app.tools import ToolRouter  # noqa: E402
 
-DEFAULT_MODELS = ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview"]
+# Preferred order when several are available; anything else the key lists for Live is tried after these.
+PREFERRED = ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview",
+             "gemini-live-2.5-flash-preview", "gemini-2.5-flash-native-audio-preview-12-2025"]
+MAX_PROBES = 4
+
+
+def order_models(available: list[str]) -> list[str]:
+    rank = {m: i for i, m in enumerate(PREFERRED)}
+    return sorted(dict.fromkeys(available), key=lambda m: (rank.get(m, len(PREFERRED)), "native-audio" not in m, m))
 TEXT_TURN = "Priya Devi ka visit hai, MCP card 4471. Saatwa mahina, BP 140 by 90."
 CHUNK = 320  # 20 ms at 16 kHz
 
@@ -180,7 +189,7 @@ def summarize(results: list[dict[str, Any]]) -> str:
 
 async def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--models", nargs="+", default=DEFAULT_MODELS)
+    ap.add_argument("--models", nargs="+", help="models to probe (default: discovered from the key's model list)")
     ap.add_argument("--wav", help="16 kHz mono speech file for a spoken turn")
     ap.add_argument("--noise", help="16 kHz mono noise file (mixed into --wav and played alone)")
     ap.add_argument("--snr", type=float, default=10.0)
@@ -189,8 +198,17 @@ async def main() -> None:
         raise SystemExit("Set GEMINI_API_KEY in .env (or GOOGLE_GENAI_USE_VERTEXAI=true with ADC).")
     pcm = load_pcm16(a.wav, a.noise, a.snr if a.noise else None) if a.wav else None
     noise_pcm = load_pcm16(a.noise) if a.noise else None
+    models = a.models
+    if not models:
+        try:
+            found = live_models(make_client(settings.api_key, settings.use_vertex))
+        except Exception as exc:  # noqa: BLE001
+            print(f"model discovery failed: {redact(exc)[:200]}")
+            found = []
+        print(f"Live-capable models for this key: {', '.join(found) or 'none listed'}")
+        models = order_models(found)[:MAX_PROBES] or PREFERRED[:MAX_PROBES]
     results = []
-    for model in a.models:
+    for model in models:
         print(f"probing {model} ...", flush=True)
         results.append(await probe(model, pcm, noise_pcm))
     print()

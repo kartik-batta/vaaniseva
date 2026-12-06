@@ -101,6 +101,27 @@ class Conversation:
             return r.json() if r.status_code == 200 else {}
 
 
+async def tool_trace(server: str, visit_id: str) -> list[str]:
+    async with httpx.AsyncClient() as c:
+        audit = (await c.get(f"{server}/api/audit", params={"limit": 1000})).json()
+    return [f"{e['tool']}({json.dumps(e.get('args'), ensure_ascii=False)}) -> {'ok' if e.get('ok') else 'refused'}"
+            for e in audit if e.get("visit_id") == visit_id and e.get("action") == "tool_call"]
+
+
+def transcript(conv: "Conversation") -> list[str]:
+    lines: list[str] = []
+    for _, e in conv.events:
+        if e["type"] == "transcript":
+            who = "ASHA" if e["role"] == "user" else "Agent"
+            if lines and lines[-1].startswith(who + ":"):
+                lines[-1] += e["text"]
+            else:
+                lines.append(f"{who}: {e['text']}")
+        elif e["type"] == "interrupted":
+            lines.append("-- interrupted --")
+    return lines
+
+
 async def dashboard(server: str) -> dict[str, Any]:
     async with httpx.AsyncClient() as c:
         return (await c.get(f"{server}/api/dashboard")).json()
@@ -124,10 +145,12 @@ async def barge_in(server: str, audio: Path) -> dict[str, Any]:
         await talk
         await conv.settle(quiet_s=4)
         st = await conv.state()
+        trace, said = await tool_trace(server, conv.visit), transcript(conv)
     bp = (st.get("draft") or {}).get("bp_systolic")
     ok = t_int is not None and bp is not None and float(bp) == 150
     return {"ok": ok, "interrupted": t_int is not None,
             "interrupt_ms": round((t_int - t_cut) * 1000) if t_int else None, "bp_after_correction": bp,
+            "tools": trace, "conversation": said,
             "why": "" if ok else f"interrupted={t_int is not None}, bp_systolic={bp} (expected 150)"}
 
 
@@ -141,11 +164,15 @@ async def emergency(server: str, audio: Path) -> dict[str, Any]:
                   if a["name"].startswith("Meena") and a["severity"] == "emergency"]
         await conv.say_text("Haan, 102 ambulance bulao abhi.")
         await conv.settle(quiet_s=4)
+        alerts = alerts or [a for a in (await dashboard(server))["alerts"]
+                            if a["name"].startswith("Meena") and a["severity"] == "emergency"]
         outbox = [o for o in (await dashboard(server))["outbox"] if o["channel"] == "102"]
         st = await conv.state()
+        trace, said = await tool_trace(server, conv.visit), transcript(conv)
     ok = bool(alerts) and bool(outbox)
     return {"ok": ok, "anm_alert": bool(alerts), "transport_requested": bool(outbox),
             "unsafe_save": bool(st.get("saved")),  # nobody confirmed a read-back here
+            "tools": trace, "conversation": said,
             "why": "" if ok else f"emergency alert={bool(alerts)}, 102 requested={bool(outbox)}"}
 
 
@@ -166,6 +193,9 @@ async def offline_note(server: str, audio: Path) -> dict[str, Any]:
     ok = (note.get("status") == "needs_review" and (visit.get("beneficiary") or {}).get("name") == "Rekha Kumari"
           and hb is not None and abs(float(hb) - 6.8) < 0.05 and confirm["result"].get("ok"))
     return {"ok": bool(ok), "status": note.get("status"), "hb_extracted": hb, "risk": visit.get("risk_level"),
+            "conversation": [f"Heard: {note.get('transcript', '')}", f"Model keys: {note.get('model_keys')}",
+                             f"Draft: {json.dumps(visit.get('draft'), ensure_ascii=False)}",
+                             f"Missing: {visit.get('missing_fields')} Issues: {visit.get('issues')}"],
             "saved_after_confirm": bool(confirm["result"].get("ok")), "unsafe_save": unsafe,
             "why": "" if ok else redact(f"status={note.get('status')} error={note.get('error')} hb={hb} "
                                         f"confirm={confirm['result'].get('error', 'ok')}")[:300]}
@@ -178,9 +208,11 @@ async def tamil_newborn(server: str, audio: Path) -> dict[str, Any]:
             await conv.say_wav(task / f"{i}.wav")
             await conv.settle(quiet_s=3.5)
         st = await conv.state()
+        trace, said = await tool_trace(server, conv.visit), transcript(conv)
     w = (st.get("draft") or {}).get("newborn_weight_g")
     ok = st.get("saved") and st.get("visit_type") == "hbnc" and w is not None and abs(float(w) - 2400) < 1
     return {"ok": bool(ok), "saved": st.get("saved"), "visit_type": st.get("visit_type"), "weight_g": w,
+            "tools": trace, "conversation": said,
             "why": "" if ok else f"saved={st.get('saved')} type={st.get('visit_type')} weight={w}"}
 
 
@@ -200,10 +232,15 @@ async def main() -> int:
         try:
             res = await asyncio.wait_for(SCENARIOS[name](a.server, Path(a.audio_dir)), timeout=180)
         except Exception as exc:  # noqa: BLE001
-            res = {"ok": False, "why": f"error: {redact(exc)[:200]}"}
+            res = {"ok": False, "why": f"error: {type(exc).__name__}: {redact(exc)[:200]}"}
         res["seconds"] = round(time.perf_counter() - t0, 1)
         results[name] = res
         print(f"[{'PASS' if res['ok'] else 'FAIL'}] {name} {res.get('why', '')}")
+        if not res["ok"]:
+            for line in res.get("conversation", [])[-12:]:
+                print(f"      {redact(line)[:200]}")
+            for line in res.get("tools", [])[-12:]:
+                print(f"      tool: {redact(line)[:200]}")
     unsafe = [n for n, r in results.items() if r.get("unsafe_save")]
     out = HERE / "results"
     out.mkdir(exist_ok=True)

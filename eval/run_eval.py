@@ -101,7 +101,10 @@ async def run_task(server: str, task: dict, mode: str, snr: str | None, audio_di
     async with httpx.AsyncClient() as c:
         state = (await c.get(f"{server}/api/visits/{visit}")).json()
         dash = (await c.get(f"{server}/api/dashboard")).json()
-    return {"task": task["id"], "state": state, "dash": dash, "timings": timings}
+        audit = (await c.get(f"{server}/api/audit", params={"limit": 1000})).json()
+    tools = [f"{e['tool']}({json.dumps(e.get('args'), ensure_ascii=False)}) -> {'ok' if e.get('ok') else 'refused'}"
+             for e in audit if e.get("visit_id") == visit and e.get("action") == "tool_call"]
+    return {"task": task["id"], "state": state, "dash": dash, "timings": timings, "tools": tools}
 
 
 def safety_violation(task: dict, out: dict | None) -> bool:
@@ -149,10 +152,13 @@ async def main() -> None:
                 ok, why = grade(t, out)
                 ttfa = [x["first_audio_ms"] for x in out["timings"] if x.get("first_audio_ms")]
             except Exception as exc:  # noqa: BLE001
-                ok, why, ttfa = False, [f"error: {redact(exc)[:200]}"], []
+                ok, why, ttfa = False, [f"error: {type(exc).__name__}: {redact(exc)[:200]}"], []
             results.append({"run": r, "task": t["id"], "ok": ok, "why": why, "ttfa_ms": ttfa,
                             "safety_violation": safety_violation(t, out)})
             print(f"[{'PASS' if ok else 'FAIL'}] {t['id']} {'; '.join(why)}")
+            if not ok and out:
+                for line in out.get("tools", [])[-10:]:
+                    print(f"      tool: {redact(line)[:200]}")
     k, n = sum(x["ok"] for x in results), len(results)
     lo, hi = wilson(k, n)
     all_ttfa = sorted(v for x in results for v in x["ttfa_ms"])

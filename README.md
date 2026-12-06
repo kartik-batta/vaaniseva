@@ -70,7 +70,7 @@ No mic or no key? `POST /api/sim/tool` runs any tool without Gemini; the tests s
 
 ```bash
 cd backend
-python scripts/live_smoke.py                       # tries gemini-4-live, gemini-3.8-live, gemini-3.1-flash-live-preview
+python scripts/live_smoke.py                       # discovers the Live-capable models your key can use and probes them
 python scripts/live_smoke.py --wav my_turn.wav --noise courtyard.wav --snr 10
 ```
 
@@ -90,6 +90,7 @@ Results go to `eval/results/smoke_<time>.json`. Put the first working model in `
 | --- | --- | --- |
 | `GEMINI_API_KEY` | – | Gemini API key |
 | `GOOGLE_GENAI_USE_VERTEXAI` | `false` | `true` to use Gemini Enterprise Agent Platform with ADC (`GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`) |
+| `GEMINI_API_VERSION` | `v1beta` | The Live WebSocket and preview models are served on `v1beta`; the SDK's default `v1` returns HTTP 404 |
 | `GEMINI_LIVE_MODEL` | `gemini-3.8-live` | `gemini-4-live` (preview) for the lowest latency |
 | `GEMINI_THINKING_LEVEL` | empty | `MINIMAL` on `gemini-4-live` |
 | `FUNCTION_BEHAVIOR` | empty | `NON_BLOCKING` lets the agent keep talking while tools run |

@@ -62,9 +62,9 @@ def build_config(s: Settings, resume_handle: str | None = None, safe: bool = Fal
 
 
 def default_connect(s: Settings) -> Callable[[types.LiveConnectConfig], Any]:
-    from google import genai
+    from .genai_client import make_client
 
-    client = genai.Client(vertexai=True) if s.use_vertex else genai.Client(api_key=s.api_key)
+    client = make_client(s.api_key, s.use_vertex)
 
     def connect(cfg: types.LiveConnectConfig):
         return client.aio.live.connect(model=s.model, config=cfg)
