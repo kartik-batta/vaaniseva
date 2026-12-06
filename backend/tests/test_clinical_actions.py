@@ -165,3 +165,18 @@ def test_mock_fhir_resources_do_not_claim_delivery():
     assert fhir.build_transport_request("p", "flag")["intent"] == "proposal"
     communication = fhir.build_communication("p", "demo", "en")
     assert communication["status"] == "preparation" and "sent" not in communication
+
+
+async def test_interruption_revokes_transport_permission(router):
+    await fill(router, signs=["vaginal_bleeding"])
+    router.on_user_text("confirm 102 transport")
+    router.invalidate_input()
+    assert not (await transport(router))["ok"]
+
+
+async def test_emergency_report_is_not_lost_when_other_field_invalid(router):
+    await identify(router)
+    result = await router.call("update_visit", {"weight_kg": "bad", "danger_signs": ["vaginal_bleeding"]})
+    assert not result["ok"]
+    assert len(router.store.alerts) == 1 and router.store.alerts[0]["severity"] == "emergency"
+    assert not router.store.visits

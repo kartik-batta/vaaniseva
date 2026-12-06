@@ -170,6 +170,14 @@ class ToolRouter:
         self.user_transcript_complete = False
         self.tap_confirmed_by = None
 
+    def invalidate_input(self) -> None:
+        """Connection loss or interruption revokes any in-flight action permission."""
+        self.transport_revision = None
+        self.identity_turn = ""
+        self.identity_input_complete = False
+        self.identity_overflow = False
+        self.invalidate_readback()
+
     def on_agent_text(self, text: str) -> None:
         self.confirmation.observe(text)
 
@@ -320,6 +328,19 @@ class ToolRouter:
                 "beneficiary": {k: b.get(k) for k in ("id", "name", "mcp_card", "village", "age", "type")},
                 "visit_type": self.visit_type, "previous_visits": b["visits"][:3]}
 
+    def _alert_reported_emergency(self, fields: dict[str, Any]) -> None:
+        """Do not lose an explicit emergency sign when a different slot is malformed."""
+        if not self.identity_verified or not self.beneficiary or self.alerted_emergency:
+            return
+        key = "danger_signs" if self.visit_type == "anc" else "newborn_danger_signs"
+        allowed = rules.MATERNAL_DANGER_SIGNS if self.visit_type == "anc" else rules.NEWBORN_DANGER_SIGNS
+        signs = rules.reported_signs(fields.get(key), allowed)
+        emergency = sorted(s for s in signs if allowed[s][0] == "emergency")
+        if emergency:
+            self.alerted_emergency = True
+            self.store.add_alert(self.beneficiary, "emergency",
+                                 "; ".join(allowed[s][1] for s in emergency), self.asha_id)
+
     async def _t_update_visit(self, **fields: Any) -> dict[str, Any]:
         if not self.beneficiary:
             return {"ok": False, "error": "Identify the beneficiary first with get_beneficiary_history."}
@@ -329,20 +350,25 @@ class ToolRouter:
             return {"ok": False, "error": "Verify patient name and MCP card before recording patient-specific measurements."}
         expected_type = "hbnc" if self.beneficiary["type"] == "newborn" else "anc"
         if fields.get("visit_type", expected_type) != expected_type:
+            self.invalidate_input()
+            self._alert_reported_emergency(fields)
             return {"ok": False, "error": "Visit type does not match the verified beneficiary."}
         fields.pop("visit_type", None)
         cross_type = ({"newborn_age_days", "newborn_weight_g", "temperature_c", "resp_rate", "breastfeeding_ok", "newborn_danger_signs"}
                       if expected_type == "anc" else {"gestational_weeks", "bp_systolic", "bp_diastolic", "hb_g_dl", "weight_kg", "oedema", "danger_signs", "ifa_tablets_given", "td_dose"})
         if any(k in cross_type and v is not None for k, v in fields.items()):
-            self.invalidate_readback()
+            self.invalidate_input()
+            self._alert_reported_emergency(fields)
             return {"ok": False, "error": "Fields belong to a different visit type."}
         allowed = next(d for d in declarations() if d.name == "update_visit").parameters.properties
         if any(k not in allowed for k in fields):
-            self.invalidate_readback()
+            self.invalidate_input()
+            self._alert_reported_emergency(fields)
             return {"ok": False, "error": "Unknown or protected visit field."}
         # Never allow non-finite values or incorrect JSON types into the record.
         if any(v is not None and not valid_field(allowed[k], v) for k, v in fields.items()):
-            self.invalidate_readback()
+            self.invalidate_input()
+            self._alert_reported_emergency(fields)
             return {"ok": False, "error": "Invalid field type or enum; repeat the measurement."}
         changed = {k: v for k, v in fields.items() if v is not None}
         actual = {k: v for k, v in changed.items() if k not in self.draft or self.draft[k] != v}

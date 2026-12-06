@@ -129,7 +129,7 @@ class LiveBridge:
             await self.ws.send_bytes(data)
 
     async def run(self, resume_handle: str | None = None) -> None:
-        self.router.invalidate_readback()
+        self.router.invalidate_input()
         session_cm = None
         for safe in (False, True):
             try:
@@ -153,7 +153,7 @@ class LiveBridge:
                 if t.exception() and not isinstance(t.exception(), (WebSocketDisconnect, asyncio.CancelledError)):
                     log.error("bridge task failed: %s", redact(repr(t.exception())))
         finally:
-            self.router.invalidate_readback()
+            self.router.invalidate_input()
             with contextlib.suppress(Exception):
                 await session_cm.__aexit__(None, None, None)
 
@@ -206,7 +206,7 @@ class LiveBridge:
                             await self.send_json({"type": "agent_audio_start", "turn": self.turn})
                         await self.send_bytes(part.inline_data.data)
             if sc.interrupted:
-                self.router.invalidate_readback()
+                self.router.invalidate_input()
                 self.turn_started_audio = False
                 await self.send_json({"type": "interrupted", "visit": self.router.state()})
             if sc.turn_complete:
