@@ -6,6 +6,8 @@ const fmt = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digi
 export default function Dashboard({ role = 'asha' }) {
   const [d, setD] = useState(null)
   const [filter, setFilter] = useState('all')
+  const [publishing, setPublishing] = useState(null)
+  const [publicationError, setPublicationError] = useState('')
   const load = () => fetch('/api/dashboard').then((r) => (r.ok ? r.json() : null)).then((x) => { if (x) setD(x) }).catch(() => {})
   useEffect(() => {
     load()
@@ -17,6 +19,14 @@ export default function Dashboard({ role = 'asha' }) {
   if (!d) return <p className="muted pad">Loading…</p>
   const reset = async () => { await fetch('/api/demo/reset', { method: 'POST' }); load() }
   const ack = async (id) => { await fetch(`/api/alerts/${id}/ack`, { method: 'POST' }); load() }
+  const publish = async (id) => {
+    setPublishing(id); setPublicationError('')
+    try {
+      const r = await fetch('/api/visits/' + encodeURIComponent(id) + '/publish', { method: 'POST' })
+      if (!r.ok) setPublicationError((await r.json()).detail || 'Cloud publication not verified')
+    } catch { setPublicationError('Connection lost. Reconcile this same visit before retrying.') }
+    finally { setPublishing(null); load() }
+  }
   const queue = d.high_risk_queue.filter((v) => filter === 'all' || v.risk_level === filter)
   const counts = d.high_risk_queue.reduce((c, v) => ({ ...c, [v.risk_level]: (c[v.risk_level] || 0) + 1 }), {})
   return (
@@ -68,9 +78,14 @@ export default function Dashboard({ role = 'asha' }) {
         </section>
       </div>
       <section className="card">
-        <h2>FHIR store</h2>
+        <h2>Local FHIR store</h2>
         <p>{Object.entries(d.fhir_counts).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'Empty'}</p>
         {role === 'admin' && !d?.durable && <button className="ghost" onClick={reset}>Reset demo data</button>}
+        {d.cloud_fhir_enabled && <><h3>Cloud Healthcare publication (synthetic only)</h3>
+          <p className="muted">Local save is separate from a verified cloud transaction. Stop active voice sessions before publishing.</p>
+          {publicationError && <p className="issue" role="alert">{publicationError}</p>}
+          <ul className="list">{(d.publications || []).map(v => <li key={v.visit_id}>{v.name} · {v.status.replaceAll("_", " ")} {v.evidence && (" · " + v.evidence.resource_count + " verified resources")} {role === "admin" && <button className="ghost" disabled={publishing !== null} onClick={() => publish(v.visit_id)}>{publishing === v.visit_id ? "Checking…" : v.status === "verified" ? "Recheck cloud" : "Publish / reconcile"}</button>}</li>)}</ul>
+        </>}
       </section>
     </div>
   )

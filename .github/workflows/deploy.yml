@@ -69,6 +69,10 @@ jobs:
           STATE_BACKEND: ${{ vars.STATE_BACKEND || 'memory' }}
           FIRESTORE_DATABASE: ${{ vars.FIRESTORE_DATABASE || '(default)' }}
           FIRESTORE_COLLECTION: ${{ vars.FIRESTORE_COLLECTION || 'vaaniseva_workspaces_v1' }}
+          FHIR_BACKEND: ${{ vars.FHIR_BACKEND || 'local' }}
+          FHIR_STORE_PATH: ${{ vars.FHIR_STORE_PATH }}
+          FHIR_VALIDATE_ABDM: ${{ vars.FHIR_VALIDATE_ABDM || 'false' }}
+          RUNTIME_SA: ${{ vars.GCP_RUNTIME_SA }}
         run: |
           # The auth step's credentials file must never be uploaded with the source.
           grep -q 'gha-creds' .gcloudignore || { echo "::error::.gcloudignore must exclude gha-creds-*.json"; exit 1; }

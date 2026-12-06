@@ -12,6 +12,7 @@ import json
 import math
 import re
 import uuid
+import time
 
 from . import fhir
 from .persistence import PersistenceError
@@ -202,6 +203,11 @@ class HealthcareClient:
         except Exception as exc:
             raise PublicationError("Healthcare API unavailable or outcome unknown; reconcile before retrying") from exc
 
+    async def check_r4(self):
+        result = await self.request("GET", self.base + "/metadata")
+        require(result.get("resourceType") == "CapabilityStatement" and result.get("fhirVersion") == "4.0.1",
+                "FHIR store must report R4 (4.0.1)")
+
     async def read(self, ref):
         require(bool(re.fullmatch(r"(Patient|Practitioner|Encounter|Observation|Condition)/[a-f0-9-]{36}", ref)),
                 "Invalid resource reference")
@@ -233,6 +239,7 @@ async def reconcile(client, bundle):
     An unknown outcome is recovered by rereading the same IDs.
     """
     validate_graph(bundle)
+    await client.check_r4()
     resources = [e["resource"] for e in bundle["entry"]]
     async def reads():
         return [await client.read(resource_ref(r)) for r in resources]
@@ -240,7 +247,8 @@ async def reconcile(client, bundle):
     if any(v is not None for v in observed):
         require(all(v is not None and same_resource(r, v) for r, v in zip(resources, observed)),
                 "Partial or mismatched cloud graph; administrator review required")
-        return {"resource_count": len(resources), "reconciled": True}
+        warnings = sum([await client.validate(r) for r in resources])
+        return {"resource_count": len(resources), "reconciled": True, "validation_warnings": warnings}
     warnings = sum([await client.validate(r) for r in resources])
     await client.execute(bundle)
     observed = await reads()
@@ -268,13 +276,23 @@ async def publish_visit(workspace, visit_id, client, *, abdm=False):
     require(intent["destination"] == client.store_path and intent["abdm_requested"] == abdm
             and intent["revision"] == visit["confirmed_revision"] and intent["sha256"] == fingerprint(intent["bundle"]),
             "Publication intent changed; administrator review required")
-    # Even a verified prior receipt is rechecked on an explicit retry.
-    # Before starting an attempt, clear previous verified status in durable state.
+    # A persisted attempt lease guards against competing process snapshots. A timed-out
+    # external commit can still finish; deterministic resource IDs remain mandatory.
+    require(intent.get("lease_until", 0) <= time.time(), "Publication attempt in progress; reconcile after lease expiry")
+    attempt = str(uuid.uuid4())
     with store.atomic():
-        intent["status"] = "pending"
-    evidence = await reconcile(client, intent["bundle"])
+        intent.update(status="pending", attempt=attempt, lease_until=time.time() + 240)
+        intent.pop("verified_at", None)
+        intent.pop("evidence", None)
+    try:
+        evidence = await asyncio.wait_for(reconcile(client, intent["bundle"]), timeout=180)
+    except (PublicationError, asyncio.TimeoutError):
+        with store.atomic():
+            intent.update(status="pending", lease_until=0)
+            store.log("fhir_publication_unverified", visit_id=visit_id, revision=intent["revision"])
+        raise PublicationError("Cloud publication unverified; check configuration and reconcile the original visit")
     with store.atomic():
-        intent.update(status="verified", verified_at=fhir.now_iso(), evidence=evidence)
+        intent.update(status="verified", verified_at=fhir.now_iso(), evidence=evidence, lease_until=0)
         store.log("fhir_publication_verified", visit_id=visit_id, revision=intent["revision"],
                   resource_count=evidence["resource_count"], sha256=intent["sha256"])
     return receipt(intent)

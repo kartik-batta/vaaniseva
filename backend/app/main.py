@@ -161,7 +161,7 @@ async def access_gate(request: Request, call_next):
     claimed = request.headers.get("x-workspace") or request.query_params.get("workspace")
     if claimed and claimed != session.workspace.id:
         return error("workspace changed; reload before continuing", 409)
-    if session.exclusive:
+    if session.exclusive or (session.workspace.publication_lock.locked() and request.method != "GET"):
         return error("workspace operation in progress", 409)
     if session.role not in sessions.roles_for(path, request.method):
         return error("role not authorized", 403)
@@ -247,7 +247,11 @@ async def beneficiaries() -> list[dict[str, Any]]:
 @app.get("/api/dashboard")
 async def dashboard() -> dict[str, Any]:
     result = current.get().store.dashboard()
-    result["durable"] = bool(current.get().store.repository)
+    workspace = current.get()
+    result["durable"] = bool(workspace.store.repository)
+    result["cloud_fhir_enabled"] = bool(cloud_fhir and workspace.scoped and workspace.store.repository)
+    result["publications"] = [{"visit_id": v["id"], "name": v["name"], **receipt(workspace.store.fhir_publications.get(v["id"]))}
+                              for v in workspace.store.visits]
     return result
 
 
@@ -276,7 +280,7 @@ async def publication(visit_id: str, request: Request):
         raise HTTPException(409, "Cloud FHIR publication not configured")
     if not any(v["id"] == visit_id for v in workspace.store.visits):
         raise HTTPException(404, "unknown committed visit")
-    if workspace.active_visits or workspace.publication_lock.locked():
+    if workspace.active_visits or workspace.publication_lock.locked() or request.state.session.active > 1:
         raise HTTPException(409, "Stop active voice or publication operations first")
     async with workspace.publication_lock:
         return await publish_visit(workspace, visit_id, cloud_fhir, abdm=settings.fhir_validate_abdm)

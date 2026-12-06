@@ -175,3 +175,7 @@ docs/          AGILE_PLAN.md: sprints, backlog, definition of done
 ### Optional durable workspace storage
 
 `STATE_BACKEND=memory` remains the default. `STATE_BACKEND=firestore` enables versioned, synthetic-only authenticated workspace snapshots using ADC and an explicitly configured project/database/collection. Provision and validate separately before deployment. See [docs/PERSISTENCE.md](docs/PERSISTENCE.md) for failure handling, limitations, setup and rollback.
+
+### Verified Cloud Healthcare publication
+
+Opt-in `FHIR_BACKEND=gcp` uses a separately provisioned R4 store and durable authenticated workspace state. Local clinical save is authoritative; an admin explicitly publishes/reconciles the committed synthetic visit from the dashboard. See [docs/CLOUD_FHIR.md](docs/CLOUD_FHIR.md). No ABDM certification or real ABHA integration is claimed.

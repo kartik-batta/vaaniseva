@@ -1,7 +1,7 @@
 """In-memory store with JSON persistence, mock government adapters and an event bus.
 
-Everything here is synthetic. Swap `LocalFhirStore` for `GcpFhirStore` to write
-to a Google Cloud Healthcare API FHIR store.
+Everything here is synthetic. Local FHIR is authoritative for workflow commits;
+cloud_fhir publishes a separate verified transaction after the durable commit.
 """
 from __future__ import annotations
 
