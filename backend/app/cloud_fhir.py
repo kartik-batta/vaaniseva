@@ -151,6 +151,9 @@ def validate_graph(bundle):
                 quantity(r["valueQuantity"])
             if "valueBoolean" in r:
                 require(type(r["valueBoolean"]) is bool, "Invalid boolean observation")
+            if "valueString" in r:
+                require(isinstance(r["valueString"], str) and bool(r["valueString"]), "Invalid text observation")
+            require(all(k in {"valueBoolean", "valueQuantity", "valueString"} for k in values), "Unsupported observation value")
             for c in r.get("component", []):
                 require(bool(c.get("code")), "Missing component code")
                 quantity(c["valueQuantity"])
@@ -263,6 +266,11 @@ async def publish_visit(workspace, visit_id, client, *, abdm=False):
     require(bool(store.repository), "Cloud publication requires durable workspace storage")
     visit = next((v for v in store.visits if v["id"] == visit_id), None)
     require(visit is not None, "Unknown committed visit")
+    require(visit.get("confirmed_via") in {"voice", "screen tap (offline note)"} and any(
+        e.get("action") == "visit_saved" and e.get("visit_id") == visit_id
+        and e.get("revision") == visit.get("confirmed_revision") and e.get("bundle_id") == visit.get("bundle_id")
+        and e.get("beneficiary_id") == visit.get("beneficiary_id") and e.get("confirmation")
+        for e in store.audit), "Committed confirmation evidence missing")
     local = store.fhir.resources.get("Bundle", {}).get(visit["bundle_id"])
     require(local is not None, "Committed local bundle missing")
     intent = store.fhir_publications.get(visit_id)

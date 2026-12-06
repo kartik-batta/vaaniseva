@@ -65,7 +65,13 @@ class LocalFhirStore:
     def search(self, rtype: str, patient_id: str | None = None) -> list[dict[str, Any]]:
         out = list(self.resources.get(rtype, {}).values())
         if patient_id:
-            out = [r for r in out if json.dumps(r).find(f"Patient/{patient_id}") >= 0]
+            def references_patient(node):
+                if isinstance(node, dict):
+                    return node.get('reference') == f'Patient/{patient_id}' or any(references_patient(v) for v in node.values())
+                if isinstance(node, list):
+                    return any(references_patient(v) for v in node)
+                return False
+            out = [r for r in out if references_patient(r)]
         return out
 
     def counts(self) -> dict[str, int]:

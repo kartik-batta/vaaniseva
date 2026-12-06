@@ -40,8 +40,8 @@ if settings.state_backend not in {'memory', 'firestore'}:
     raise RuntimeError('Unknown STATE_BACKEND')
 if settings.fhir_backend not in {'local', 'gcp'}:
     raise RuntimeError('Unknown FHIR_BACKEND')
-if settings.fhir_backend == 'gcp' and settings.state_backend != 'firestore':
-    raise RuntimeError('Cloud publication requires durable state')
+if settings.fhir_backend == 'gcp' and (settings.state_backend != 'firestore' or not settings.admin_access_code):
+    raise RuntimeError('Cloud publication requires durable state and admin code')
 cloud_fhir = HealthcareClient(settings.fhir_store_path) if settings.fhir_backend == 'gcp' else None
 if settings.state_backend == 'firestore':
     if not settings.access_code:
