@@ -19,6 +19,8 @@ export default function VoiceConsole() {
   const [bargeins, setBargeins] = useState([])
   const [toolMs, setToolMs] = useState(null)
   const [cost, setCost] = useState(0)
+  const [playbackMs,setPlaybackMs] = useState(null)
+  const [networkMs,setNetworkMs] = useState(null)
   const [gate, setGate] = useState(true)
   const [text, setText] = useState('')
   const [hints, setHints] = useState([])
@@ -68,6 +70,8 @@ export default function VoiceConsole() {
         push({ kind: 'tool', text: `${e.name} → ${e.result?.ok ? 'ok' : e.result?.error || 'failed'}`, ok: e.result?.ok })
         break
       case 'usage': setCost(e.session_cost_rs); break
+      case 'playback_metric': setPlaybackMs(e.playback_queue_ms); break
+      case 'network_metric': setNetworkMs(e.rtt_ms); break
       case 'error': push({ kind: 'event', text: e.message, error: true }); break
       default: break
     }
@@ -82,7 +86,7 @@ export default function VoiceConsole() {
   const stop = async () => { await session.current?.stop(); session.current = null }
   const newVisit = async () => {
     await stop()
-    setVisitId(newVisitId()); setLog([]); setVisit(null); setChanged(new Set()); setCost(0); setStatus('idle')
+    setVisitId(newVisitId()); setLog([]); setVisit(null); setChanged(new Set()); setCost(0); setTtfas([]); setBargeins([]); setToolMs(null); setPlaybackMs(null); setNetworkMs(null); setStatus('idle')
   }
   const sendText = (ev) => {
     ev.preventDefault()
@@ -142,6 +146,8 @@ export default function VoiceConsole() {
           <div><dt>First audio p50 / p90</dt><dd>{p50 ? `${p50} / ${p90} ms` : '–'}</dd></div>
           <div><dt>Barge-in stop</dt><dd>{bargeins.length ? `${bargeins[bargeins.length - 1]} ms` : '–'}</dd></div>
           <div><dt>Tool round-trip</dt><dd>{toolMs != null ? `${toolMs} ms` : '–'}</dd></div>
+          <div><dt>WebSocket round trip (probe)</dt><dd>{networkMs === null ? '–' : networkMs+' ms'}</dd></div>
+          <div><dt>Playback worklet start (estimate)</dt><dd>{playbackMs === null ? '–' : playbackMs+' ms'}</dd></div>
           <div><dt>Cost this visit</dt><dd>₹{cost.toFixed(2)}</dd></div>
         </dl>
         <label className="toggle">

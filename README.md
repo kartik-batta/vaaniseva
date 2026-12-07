@@ -183,3 +183,7 @@ Opt-in `FHIR_BACKEND=gcp` uses a separately provisioned R4 store and durable aut
 ### External action receipts (VS-34)
 
 Government register, transport, referral and beneficiary notifications remain explicitly simulated. A separate opt-in administrator-only generic connectivity SMS can be sent to one approved consenting test recipient, with durable submission intent and authenticated receipt checks. See [docs/EXTERNAL_ACTIONS.md](docs/EXTERNAL_ACTIONS.md). No production provider or payment integration is claimed.
+
+### Field resilience (VS-35)
+
+Public application shell caching, retained offline audio, revision-bound correction and browser timing probes. Offline capture requires an already authenticated open tab; reload requires online session verification. See [docs/FIELD_RESILIENCE.md](docs/FIELD_RESILIENCE.md). Rural 2G and actual field acceptance are not claimed.

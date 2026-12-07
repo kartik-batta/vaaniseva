@@ -534,6 +534,14 @@ async def offline_upload(request: Request, asha: str = "asha-demo-01", recorded_
     body = await bounded_body(request, MAX_WAV_BYTES * 4)
     if len(body) > MAX_WAV_BYTES * 4 or body[:4] != b"RIFF" or body[8:12] != b"WAVE":
         raise HTTPException(400, "expected a WAV file under 20 MB")
+    try:
+        with wave.open(io.BytesIO(body), "rb") as wav:
+            if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (16000, 1, 2) or not 1600 <= wav.getnframes() <= 4800000:
+                raise ValueError("expected 16 kHz mono PCM16, 0.1–300 seconds")
+            if len(wav.readframes(wav.getnframes())) != wav.getnframes() * 2:
+                raise ValueError("truncated WAV")
+    except (wave.Error, EOFError, ValueError):
+        raise HTTPException(400, "invalid PCM16 voice note")
     workspace = current.get()
     if client_note_id is not None and not re.fullmatch(r"[a-f0-9-]{36}", client_note_id):
         raise HTTPException(400, "invalid client note ID")
@@ -545,6 +553,21 @@ async def offline_upload(request: Request, asha: str = "asha-demo-01", recorded_
 @app.get("/api/offline/notes")
 async def offline_list() -> list[dict[str, Any]]:
     return current.get().offline.list()
+
+
+class OfflineEdit(BaseModel):
+    revision: str
+    fields: dict[str, Any]
+
+
+@app.patch("/api/offline/notes/{note_id}")
+async def offline_edit(note_id: str, body: OfflineEdit):
+    workspace = current.get()
+    if note_id not in workspace.offline.notes:
+        raise HTTPException(404, "unknown note")
+    if workspace.offline.notes[note_id]["visit_id"] in workspace.active_visits:
+        raise HTTPException(409, "visit has an active voice connection")
+    return await workspace.offline.edit(note_id, f"asha-{workspace.id}", body.revision, body.fields)
 
 
 @app.post("/api/offline/notes/{note_id}/confirm")

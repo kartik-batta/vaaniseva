@@ -193,8 +193,10 @@ class LiveBridge:
                     await session.send_realtime_input(text=data["text"])
                 elif kind == "audio_end":
                     await session.send_realtime_input(audio_stream_end=True)
+                elif kind == "ping":
+                    await self.send_json({"type": "pong"})
                 elif kind == "metric":
-                    fields = {k: data.get(k) for k in ("turn", "ttfa_ms", "bargein_ms")}
+                    fields = {k: data.get(k) for k in ("turn", "ttfa_ms", "bargein_ms", "vad_tail_ms", "after_vad_ms", "ws_rtt_ms", "playback_queue_ms")}
                     if all(v is None or (type(v) in (int, float) and 0 <= v <= 120000) for v in fields.values()):
                         self.store.record_metric({"visit_id": self.router.visit_id, "model": self.s.model, **fields})
 

@@ -136,6 +136,25 @@ class OfflineNotes:
                            fields=sorted(fields))
         return self.view(note)
 
+    async def edit(self, note_id: str, by: str, revision: str, fields: dict[str, Any]) -> dict[str, Any]:
+        """Correct only a verified, unsaved note; no confirmation or identity change."""
+        note = self.notes[note_id]
+        router = self.get_router(note["visit_id"], note["asha_id"])
+        async with router.call_lock:
+            with self.store.atomic():
+                if note["status"] != "needs_review" or router.saved_visit or not router.identity_verified:
+                    return {"result": {"ok": False, "error": "Only a verified unsaved note can be edited."}, "note": self.view(note)}
+                if revision != router.revision_token():
+                    return {"result": {"ok": False, "error": "Draft changed; review the current revision before editing."}, "note": self.view(note)}
+                if not fields or any(k not in self.VISIT_FIELDS - {"visit_type", "beneficiary_id"} or v is None for k,v in fields.items()):
+                    return {"result": {"ok": False, "error": "Provide supported non-null measurements only."}, "note": self.view(note)}
+                result = await router._t_update_visit(**fields)
+                if result.get("ok"):
+                    router.invalidate_input()
+                    self.store.log("offline_draft_edited", note_id=note_id, visit_id=note["visit_id"], by=by,
+                                   previous_revision=revision, revision=router.revision_token(), fields=result["updated"])
+                return {"result": result, "note": self.view(note)}
+
     async def confirm(self, note_id: str, by: str, revision: str) -> dict[str, Any]:
         note = self.notes[note_id]
         router = self.get_router(note["visit_id"], note["asha_id"])
@@ -150,7 +169,7 @@ class OfflineNotes:
 
     def view(self, note: dict[str, Any]) -> dict[str, Any]:
         router = self.get_router(note["visit_id"], note["asha_id"])
-        return {**note, "visit": router.state() if router.beneficiary else None}
+        return {**note, "durable": bool(self.store.repository), "visit": router.state() if router.beneficiary else None}
 
     def list(self) -> list[dict[str, Any]]:
         return [self.view(n) for n in sorted(self.notes.values(), key=lambda n: n["received_at"], reverse=True)]

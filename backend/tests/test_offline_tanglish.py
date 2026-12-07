@@ -141,3 +141,42 @@ async def test_tamil_refusal_blocks_save(tmp_path):
 def test_live_language_is_configurable():
     cfg = build_config(replace(Settings(api_key="x"), language_code="ta-IN"))
     assert cfg.speech_config.language_code == "ta-IN"
+
+
+async def test_edit_invalidates_old_revision_and_cannot_save(notes):
+    make, store, _ = notes
+    on = make(PRIYA)
+    note = await on.ingest(wav_bytes(), "asha-1", None)
+    old = note["visit"]["draft_revision"]
+    edited = await on.edit(note["id"], "asha-1", old, {"weight_kg": 60})
+    assert edited["result"]["ok"] and not store.visits
+    new = edited["note"]["visit"]["draft_revision"]
+    assert new != old and edited["note"]["visit"]["draft"]["weight_kg"] == 60
+    assert not (await on.confirm(note["id"], "asha-1", old))["result"]["ok"]
+    assert not (await on.edit(note["id"], "asha-1", old, {"weight_kg": 61}))["result"]["ok"]
+    assert (await on.confirm(note["id"], "asha-1", new))["result"]["ok"]
+    assert store.visits[0]["slots"]["weight_kg"] == 60
+    assert not (await on.edit(note["id"], "asha-1", new, {"weight_kg": 62}))["result"]["ok"]
+
+
+async def test_edit_blocks_wrong_identity_type_and_null(notes):
+    make, store, _ = notes
+    on = make(PRIYA)
+    n = await on.ingest(wav_bytes(), "asha-1", None)
+    rev = n["visit"]["draft_revision"]
+    for fields in ({"beneficiary_id":"ben-5102"}, {"visit_type":"hbnc"}, {"newborn_weight_g":2500},
+                   {"weight_kg":None}, {"weight_kg":"60"}, {"danger_signs":["invented"]}):
+        assert not (await on.edit(n["id"],"asha-1",rev,fields))["result"]["ok"]
+    assert not store.visits
+
+
+async def test_edit_fills_missing_screen_only_with_explicit_value(notes):
+    make, store, _ = notes
+    payload = {k:v for k,v in PRIYA.items() if k != "danger_signs"}
+    on = make(payload)
+    n = await on.ingest(wav_bytes(),"asha-1",None)
+    assert not n["visit"]["complete"]
+    result = await on.edit(n["id"],"asha-1",n["visit"]["draft_revision"],{"danger_signs":["vaginal_bleeding"]})
+    assert result["result"]["ok"] and result["note"]["visit"]["complete"]
+    assert result["note"]["visit"]["risk_level"] == "emergency"
+    assert store.alerts and not store.visits
