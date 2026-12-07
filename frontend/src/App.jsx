@@ -14,6 +14,7 @@ export default function App() {
   const [switching, setSwitching] = useState(false)
   const [error, setError] = useState('')
   const [connected, setConnected] = useState(navigator.onLine)
+  const [noteBusy,setNoteBusy] = useState(false)
   const accept = (s) => { setWorkspace(s.workspace); setSession(s); setTab(s.role === 'anm' ? 'dash' : 'voice'); setSwitching(false); setError('') }
   useEffect(() => {
     const expire = () => { setSession(null); setWorkspace('') }
@@ -45,14 +46,14 @@ export default function App() {
           </div>
         </div>
         <nav className="tabs" aria-label="Views">
-          {canCapture && <button className={tab === 'voice' ? 'active' : ''} onClick={() => setTab('voice')}>ASHA voice console</button>}
+          {canCapture && <button className={tab === 'voice' ? 'active' : ''} disabled={noteBusy} onClick={() => setTab('voice')}>ASHA voice console</button>}
           {canCapture && <button className={tab === 'notes' ? 'active' : ''} onClick={() => setTab('notes')}>Voice notes</button>}
-          <button className={tab === 'dash' ? 'active' : ''} onClick={() => setTab('dash')}>ANM dashboard</button>
-          {session.role === 'admin' && <button className={tab === 'rec' ? 'active' : ''} onClick={() => setTab('rec')}>Benchmark recorder</button>}
-          {session.workspace !== 'local' && <><button onClick={() => { setTab('dash'); setSwitching(true) }}>Switch role</button><button onClick={logout}>Sign out</button></>}
+          <button className={tab === 'dash' ? 'active' : ''} disabled={noteBusy} onClick={() => setTab('dash')}>ANM dashboard</button>
+          {session.role === 'admin' && <button className={tab === 'rec' ? 'active' : ''} disabled={noteBusy} onClick={() => setTab('rec')}>Benchmark recorder</button>}
+          {session.workspace !== 'local' && <><button disabled={noteBusy} onClick={() => { setTab('dash'); setSwitching(true) }}>Switch role</button><button disabled={noteBusy} onClick={logout}>Sign out</button></>}
         </nav>
       </header>
-      <main><ErrorBoundary key={tab}>{{ voice: <VoiceConsole />, notes: <VoiceNotes />, dash: <Dashboard role={session.role} />, rec: <Recorder /> }[tab]}</ErrorBoundary></main>
+      <main><ErrorBoundary key={tab}>{{ voice: <VoiceConsole />, notes: <VoiceNotes onBusy={setNoteBusy} />, dash: <Dashboard role={session.role} />, rec: <Recorder /> }[tab]}</ErrorBoundary></main>
       {error && <p className="issue">{error}</p>}
       {switching && <AccessGate onLogin={accept} onCancel={() => setSwitching(false)} />}
       <footer className="foot">Prototype with synthetic data. Risk flags come from rules, not the AI; a medical officer makes every clinical decision.</footer>

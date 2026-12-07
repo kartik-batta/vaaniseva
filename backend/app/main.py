@@ -534,6 +534,14 @@ async def offline_upload(request: Request, asha: str = "asha-demo-01", recorded_
     body = await bounded_body(request, MAX_WAV_BYTES * 4)
     if len(body) > MAX_WAV_BYTES * 4 or body[:4] != b"RIFF" or body[8:12] != b"WAVE":
         raise HTTPException(400, "expected a WAV file under 20 MB")
+    try:
+        with wave.open(io.BytesIO(body), "rb") as wav:
+            if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (16000, 1, 2) or not 1600 <= wav.getnframes() <= 4800000:
+                raise ValueError("expected 16 kHz mono PCM16, 0.1–300 seconds")
+            if len(wav.readframes(wav.getnframes())) != wav.getnframes() * 2:
+                raise ValueError("truncated WAV")
+    except (wave.Error, EOFError, ValueError):
+        raise HTTPException(400, "invalid PCM16 voice note")
     workspace = current.get()
     if client_note_id is not None and not re.fullmatch(r"[a-f0-9-]{36}", client_note_id):
         raise HTTPException(400, "invalid client note ID")
