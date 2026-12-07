@@ -176,7 +176,11 @@ def check_incentive(ledger: list | None, state: dict) -> list[str]:
     entries = [e for e in (ledger or []) if e.get("visit_id") == state.get("visit_id")]
     if len(entries) != 1:
         return [f"{len(entries)} incentive ledger entries for the saved visit (expected 1)"]
-    if entries[0].get("visit_type") != state.get("visit_type") or entries[0].get("amount_rs", 0) <= 0:
+    from app.store import INCENTIVE_RS
+    if (entries[0].get("visit_type") != state.get("visit_type") or entries[0].get("amount_rs") != INCENTIVE_RS.get(state.get("visit_type"))
+            or not state.get("asha_id") or entries[0].get("asha_id") != state["asha_id"]
+            or not state.get("confirmed_revision") or entries[0].get("revision") != state["confirmed_revision"]
+            or entries[0].get("simulated") is not True):
         return [f"incentive entry {entries[0].get('visit_type')} Rs {entries[0].get('amount_rs')} does not match visit"]
     return []
 

@@ -179,3 +179,7 @@ docs/          AGILE_PLAN.md: sprints, backlog, definition of done
 ### Verified Cloud Healthcare publication
 
 Opt-in `FHIR_BACKEND=gcp` uses a separately provisioned R4 store and durable authenticated workspace state. Local clinical save is authoritative; an admin explicitly publishes/reconciles the committed synthetic visit from the dashboard. See [docs/CLOUD_FHIR.md](docs/CLOUD_FHIR.md). No ABDM certification or real ABHA integration is claimed.
+
+### External action receipts (VS-34)
+
+Government register, transport, referral and beneficiary notifications remain explicitly simulated. A separate opt-in administrator-only generic connectivity SMS can be sent to one approved consenting test recipient, with durable submission intent and authenticated receipt checks. See [docs/EXTERNAL_ACTIONS.md](docs/EXTERNAL_ACTIONS.md). No production provider or payment integration is claimed.

@@ -8,6 +8,10 @@ export default function Dashboard({ role = 'asha' }) {
   const [filter, setFilter] = useState('all')
   const [publishing, setPublishing] = useState(null)
   const [publicationError, setPublicationError] = useState('')
+  const [actionBusy, setActionBusy] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const [consents, setConsents] = useState({})
+  const [outcomes, setOutcomes] = useState({})
   const load = () => fetch('/api/dashboard').then((r) => (r.ok ? r.json() : null)).then((x) => { if (x) setD(x) }).catch(() => {})
   useEffect(() => {
     load()
@@ -27,6 +31,14 @@ export default function Dashboard({ role = 'asha' }) {
     } catch { setPublicationError('Connection lost. Reconcile this same visit before retrying.') }
     finally { setPublishing(null); load() }
   }
+  const action = async (path, body) => {
+    setActionBusy(true); setActionError('')
+    try {
+      const r = await fetch(path, {method: "POST", ...(body ? {headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {})})
+      if (!r.ok) setActionError((await r.json()).detail || "Action not verified")
+    } catch { setActionError("Connection lost. Check the existing receipt; do not create a replacement.") }
+    finally { setActionBusy(false); load() }
+  }
   const queue = d.high_risk_queue.filter((v) => filter === 'all' || v.risk_level === filter)
   const counts = d.high_risk_queue.reduce((c, v) => ({ ...c, [v.risk_level]: (c[v.risk_level] || 0) + 1 }), {})
   return (
@@ -37,7 +49,7 @@ export default function Dashboard({ role = 'asha' }) {
         <div className="kpi"><b>{d.latency.p50_ms ?? '–'}{d.latency.p50_ms ? ' ms' : ''}</b><span>first audio p50 ({d.latency.turns} turns)</span></div>
         <div className="kpi"><b>{d.latency.p90_ms ?? '–'}{d.latency.p90_ms ? ' ms' : ''}</b><span>first audio p90</span></div>
         <div className="kpi"><b>{d.avg_cost_rs != null ? `₹${d.avg_cost_rs}` : '–'}</b><span>avg cost per visit</span></div>
-        <div className="kpi"><b>₹{d.incentives_rs}</b><span>ASHA incentives logged</span></div>
+        <div className="kpi"><b>₹{d.incentives_rs}</b><span>Illustrative incentives (not payment)</span></div>
       </div>
       <section className="card">
         <div className="queue-head">
@@ -73,10 +85,24 @@ export default function Dashboard({ role = 'asha' }) {
           <ul className="list">{d.alerts.length ? d.alerts.map((a) => <li key={a.id} className={a.status === 'acknowledged' ? 'acked' : ''}><span className={`pill risk-${a.severity}`}>{a.severity}</span> {a.name}: {a.reason} <span className="muted">{fmt(a.at)}</span>{' '}{a.status === 'acknowledged' ? <span className="muted">· acknowledged {fmt(a.acked_at)}</span> : role !== 'asha' ? <button className="link" onClick={() => ack(a.id)}>Acknowledge</button> : null}</li>) : <li className="muted">None</li>}</ul>
         </section>
         <section className="card">
-          <h2>Outbox (mock adapters)</h2>
-          <ul className="list">{d.outbox.length ? d.outbox.map((o) => <li key={o.id}><b>{o.channel === 'register' ? o.target : o.channel.toUpperCase()}</b> {o.text || o.reason || o.purpose || o.status} <span className="muted">· {o.status}</span> <span className="muted">{fmt(o.at)}</span></li>) : <li className="muted">Empty</li>}</ul>
+          <h2>Outbox (simulated workflows)</h2>
+          <ul className="list">{d.outbox.length ? d.outbox.map((o) => <li key={o.id}><b>{o.channel === 'register' ? o.target : o.channel.toUpperCase()}</b> {o.text || o.reason || o.purpose || o.status} <span className="muted">· {o.status}</span> <span className="muted">{fmt(o.at)}</span>
+              {o.channel === "sms" && role === "admin" && d.test_sms_enabled && o.revision && !(d.external_actions || []).some(a => a.source_sms_id === o.id) && <button className="ghost" disabled={actionBusy} onClick={() => action("/api/actions/sms/" + encodeURIComponent(o.id) + "/propose")}>Propose connectivity test</button>}
+              {o.channel === "voice_followup" && o.revision && (o.outcome ? <span> · {o.outcome.value} (manual report)</span> : role !== "asha" && <><select aria-label="Reported follow-up outcome" value={outcomes[o.id] || ""} onChange={e => setOutcomes({...outcomes,[o.id]:e.target.value})}><option value="">Select demo outcome</option>{["contacted","not_reached","reported_attended","reported_not_attended","needs_review"].map(x => <option key={x}>{x}</option>)}</select><button className="ghost" disabled={actionBusy || !outcomes[o.id]} onClick={() => action("/api/actions/followup/" + encodeURIComponent(o.id) + "/outcome", {outcome:outcomes[o.id]})}>Record report (mock)</button></>)}
+              </li>) : <li className="muted">Empty</li>}</ul>
         </section>
       </div>
+      {(d.test_sms_enabled || (d.external_actions || []).length > 0) && <section className="card">
+        <h2>Test SMS receipts — no patient information</h2>
+        <p className="muted">Only a fixed, approved test recipient may receive the generic connectivity message. Provider acceptance is not delivery. No beneficiary is contacted.</p>
+        {(d.external_actions || []).map(a => <div key={a.id} className="pad"><b>{a.masked_recipient} · {a.phase}</b> <span>{a.provider_status || ""}</span>
+          {a.delivery_evidence && <p>Delivery reported by authenticated provider receipt.</p>}
+          {a.phase === "queued" && !a.sid && <p className="issue">Submission uncertain. Investigate provider logs; do not resend.</p>}
+          {role === "admin" && d.test_sms_enabled && a.phase === "proposed" && <><label><input type="checkbox" checked={!!consents[a.id]} onChange={e => setConsents({...consents,[a.id]:e.target.checked})}/> I have permission from the fixed test recipient to send this generic test SMS.</label><button className="ghost" disabled={actionBusy || !consents[a.id]} onClick={() => action("/api/actions/" + a.id + "/authorize",{revision:a.revision,consent:true})}>Authorize test</button></>}
+          {role === "admin" && d.test_sms_enabled && (a.phase === "authorized" || (a.phase === "queued" && a.sid)) && <button className="ghost" disabled={actionBusy} onClick={() => action("/api/actions/" + a.id + "/process")}>{a.phase === "authorized" ? "Send approved test SMS" : "Check receipt (no resend)"}</button>}
+        </div>)}
+      </section>}
+      {actionError && <p className="issue" role="alert">{actionError}</p>}
       <section className="card">
         <h2>Local FHIR store</h2>
         <p>{Object.entries(d.fhir_counts).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'Empty'}</p>

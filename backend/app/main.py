@@ -19,7 +19,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
 from dataclasses import replace
 
@@ -29,6 +29,7 @@ from .offline import OfflineNotes
 from .store import LocalFhirStore, Store
 from .cloud_fhir import HealthcareClient, PublicationError, publish_visit, receipt
 from .tools import ToolRouter
+from . import actions
 from . import sessions
 from .persistence import FirestoreRepository, PersistenceError, Conflict, CapacityExceeded, decode
 
@@ -47,6 +48,10 @@ if settings.fhir_backend not in {'local', 'gcp'}:
 if settings.fhir_backend == 'gcp' and (settings.state_backend != 'firestore' or not settings.admin_access_code):
     raise RuntimeError('Cloud publication requires durable state and admin code')
 cloud_fhir = HealthcareClient(settings.fhir_store_path) if settings.fhir_backend == 'gcp' else None
+if settings.test_sms_enabled and (settings.state_backend != "firestore" or not settings.admin_access_code):
+    raise RuntimeError("Test SMS requires authenticated durable workspace and admin code")
+test_gateway = (actions.TwilioGateway(settings.test_sms_account, settings.test_sms_token, settings.test_sms_sender,
+                                    settings.test_sms_recipient) if settings.test_sms_enabled else None)
 if settings.state_backend == 'firestore':
     if not settings.access_code:
         raise RuntimeError('Durable demo requires scoped access codes')
@@ -254,6 +259,9 @@ async def dashboard() -> dict[str, Any]:
     workspace = current.get()
     result["durable"] = bool(workspace.store.repository)
     result["cloud_fhir_enabled"] = bool(cloud_fhir and workspace.scoped and workspace.store.repository)
+    result["test_sms_enabled"] = bool(test_gateway and workspace.scoped and workspace.store.repository)
+    result["test_sms_recipient"] = test_gateway.masked_recipient if result["test_sms_enabled"] else None
+    result["external_actions"] = [actions.public_view(a) for a in workspace.store.external_actions.values()]
     result["publications"] = [{"visit_id": v["id"], "name": v["name"], **receipt(workspace.store.fhir_publications.get(v["id"]))}
                               for v in workspace.store.visits]
     return result
@@ -288,6 +296,56 @@ async def publication(visit_id: str, request: Request):
         raise HTTPException(409, "Stop active voice or publication operations first")
     async with workspace.publication_lock:
         return await publish_visit(workspace, visit_id, cloud_fhir, abdm=settings.fhir_validate_abdm)
+
+
+class TestSMSConsent(BaseModel):
+    revision: str
+    consent: StrictBool
+
+
+class FollowupOutcome(BaseModel):
+    outcome: str
+
+
+def action_workspace(request, *, test_sms=False):
+    workspace = current.get()
+    if test_sms and (not test_gateway or not workspace.scoped or not workspace.store.repository or request.state.role != "admin"):
+        raise HTTPException(403, "Approved durable admin test gateway required")
+    session = getattr(request.state, "session", None)
+    if workspace.active_visits or workspace.publication_lock.locked() or (session and session.active > 1):
+        raise HTTPException(409, "Stop active voice or workspace operations first")
+    return workspace
+
+
+@app.post("/api/actions/sms/{sms_id}/propose")
+async def propose_test_sms(sms_id: str, request: Request):
+    workspace = action_workspace(request, test_sms=True)
+    with workspace.store.atomic():
+        return actions.public_view(actions.propose(workspace.store, sms_id, test_gateway))
+
+
+@app.post("/api/actions/{action_id}/authorize")
+async def authorize_test_sms(action_id: str, body: TestSMSConsent, request: Request):
+    workspace = action_workspace(request, test_sms=True)
+    with workspace.store.atomic():
+        return actions.public_view(actions.authorize(workspace.store, action_id, body.revision, body.consent,
+                                                     test_gateway, "admin-" + workspace.id))
+
+
+@app.post("/api/actions/{action_id}/process")
+async def process_test_sms(action_id: str, request: Request):
+    workspace = action_workspace(request, test_sms=True)
+    async with workspace.publication_lock:
+        return actions.public_view(await actions.process(workspace.store, action_id, test_gateway))
+
+
+@app.post("/api/actions/followup/{action_id}/outcome")
+async def followup_outcome(action_id: str, body: FollowupOutcome, request: Request):
+    if request.state.role not in {"anm", "admin"}:
+        raise HTTPException(403, "Supervisor role required")
+    workspace = action_workspace(request)
+    with workspace.store.atomic():
+        return actions.record_followup(workspace.store, action_id, body.outcome, request.state.role + "-" + workspace.id)
 
 
 @app.get("/api/fhir/{rtype}")

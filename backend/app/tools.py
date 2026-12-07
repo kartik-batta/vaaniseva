@@ -15,6 +15,7 @@ from typing import Any
 from google.genai import types
 
 from . import fhir, rules
+from .actions import facility_availability
 from .store import Store
 from .confirmation import Confirmation, identity_matches, identity_conflict, spoken_confirmation, valid_field, transport_confirmation
 
@@ -305,6 +306,7 @@ class ToolRouter:
         return {
             "visit_id": self.visit_id,
             "visit_type": self.visit_type,
+            "asha_id": self.asha_id,
             "beneficiary": {k: self.beneficiary[k] for k in ("id", "name", "mcp_card", "village")}
             if self.beneficiary and self.identity_verified else None,
             "draft": dict(self.draft),
@@ -501,7 +503,7 @@ class ToolRouter:
                                       self._action_reason())
         ref = await self.store.fhir.create(appt)
         proposal = {"appointment": ref, "facility": facility, "start": appt["start"], "urgency": urgency,
-                    "status": "proposed (mock)"}
+                    "status": "proposed (mock)", "availability": facility_availability(facility)}
         self.saved_visit["referral"] = proposal
         self.saved_visit["actions"].append(f"Simulated referral proposed: {facility} (not booked)")
         self.store.publish("action", {"visit_id": self.visit_id, "action": "referral", "ref": ref, "simulated": True})
@@ -534,7 +536,7 @@ class ToolRouter:
         reason = self._action_reason()
         sr = fhir.build_transport_request(self.beneficiary["id"], reason)
         ref = await self.store.fhir.create(sr)
-        item = self.store.dispatch_102(self.beneficiary, reason)
+        item = self.store.dispatch_102(self.beneficiary, reason, self.visit_id, self.revision_token(), self.asha_id)
         result = {"simulated": True, "status": "requested (mock)", "service_request": ref,
                   "dispatch_id": item["id"], "pickup": item["pickup"]}
         self.transport_results = result
@@ -562,8 +564,8 @@ class ToolRouter:
         text = SMS_TEMPLATES[(message_type, lang)].format(name=self.beneficiary["name"].split()[0],
                                                          facility=ref.get("facility", "PHC"))
         await self.store.fhir.create(fhir.build_communication(self.beneficiary["id"], text, lang))
-        sms = self.store.send_sms(self.beneficiary, text)
-        follow = self.store.schedule_followup(self.beneficiary, 48, f"Check {message_type} outcome")
+        sms = self.store.send_sms(self.beneficiary, text, self.saved_visit)
+        follow = self.store.schedule_followup(self.beneficiary, 48, f"Check {message_type} outcome", self.saved_visit)
         result = {"simulated": True, "status": "queued (mock)", "sms_id": sms["id"], "followup_due": follow["due"]}
         self.notification_results[message_type] = result
         self.saved_visit["actions"] += ["Simulated SMS queued", "Mock follow-up task in 48 h"]
