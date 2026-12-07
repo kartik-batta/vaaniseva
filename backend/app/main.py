@@ -547,6 +547,21 @@ async def offline_list() -> list[dict[str, Any]]:
     return current.get().offline.list()
 
 
+class OfflineEdit(BaseModel):
+    revision: str
+    fields: dict[str, Any]
+
+
+@app.patch("/api/offline/notes/{note_id}")
+async def offline_edit(note_id: str, body: OfflineEdit):
+    workspace = current.get()
+    if note_id not in workspace.offline.notes:
+        raise HTTPException(404, "unknown note")
+    if workspace.offline.notes[note_id]["visit_id"] in workspace.active_visits:
+        raise HTTPException(409, "visit has an active voice connection")
+    return await workspace.offline.edit(note_id, f"asha-{workspace.id}", body.revision, body.fields)
+
+
 @app.post("/api/offline/notes/{note_id}/confirm")
 async def offline_confirm(note_id: str, revision: str, by: str = "asha-demo-01") -> dict[str, Any]:
     if note_id not in current.get().offline.notes:

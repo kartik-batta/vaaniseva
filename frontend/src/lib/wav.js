@@ -24,14 +24,19 @@ export class TurnRecorder {
     this.ctx = new AudioContext()
     await this.ctx.audioWorklet.addModule('/capture-worklet.js')
     const node = new AudioWorkletNode(this.ctx, 'capture-processor')
-    node.port.onmessage = (e) => this.frames.push(new Int16Array(e.data.pcm))
+    // Cap in-memory capture at 5 minutes; preserve the recorded prefix and report truncation.
+    this.truncated = false
+    node.port.onmessage = (e) => {
+      if (this.frames.length < 15000) this.frames.push(new Int16Array(e.data.pcm))
+      else { this.truncated = true; this.stream?.getTracks().forEach(t => t.stop()) }
+    }
     this.ctx.createMediaStreamSource(this.stream).connect(node)
   }
 
   async stop() {
     this.stream?.getTracks().forEach((t) => t.stop())
-    await this.ctx?.close()
+    if (this.ctx && this.ctx.state !== "closed") await this.ctx.close()
     const seconds = (this.frames.length * 320) / 16000
-    return { blob: encodeWav(this.frames), seconds }
+    return { blob: encodeWav(this.frames), seconds, truncated: this.truncated }
   }
 }
