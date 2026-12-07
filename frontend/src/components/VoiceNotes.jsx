@@ -12,6 +12,8 @@ export default function VoiceNotes({ onBusy = () => {} }) {
   const [busy, setBusy] = useState(false)
   const [unsaved, setUnsaved] = useState(null)
   const [editing, setEditing] = useState(null)
+  const editingRef = useRef(null)
+  editingRef.current = editing
   const scope = useRef(getWorkspace())
   const [notes, setNotes] = useState([])
   const [recording, setRecording] = useState(false)
@@ -27,7 +29,7 @@ export default function VoiceNotes({ onBusy = () => {} }) {
         if (r.ok) {
           const rows=await r.json()
           if(getWorkspace()!==scope.current)return
-          if(Array.isArray(rows)){setNotes(rows);await reconcileNotes(rows,scope.current)}
+          if(Array.isArray(rows)){if(!editingRef.current)setNotes(rows);await reconcileNotes(rows,scope.current)}
         }
       }
     } catch { /* retain all local recordings */ }
@@ -45,7 +47,7 @@ export default function VoiceNotes({ onBusy = () => {} }) {
   }
   useEffect(()=>{
     refresh()
-    const up=()=>{setOnline(true);sync()}
+    const up=()=>{setOnline(true);if(!editingRef.current)sync()}
     const down=()=>setOnline(false)
     window.addEventListener('online',up);window.addEventListener('offline',down)
     return()=>{window.removeEventListener('online',up);window.removeEventListener('offline',down);rec.current?.stream?.getTracks().forEach(t=>t.stop())}
@@ -102,7 +104,7 @@ export default function VoiceNotes({ onBusy = () => {} }) {
     <div className="dash">
       <section className="card">
         <h2>Voice notes for weak signal</h2>
-        <p className="muted">No connection for a live conversation? Record the whole visit as one voice note. It stays on this phone and is sent automatically when the signal returns. Nothing is saved until you check the record and confirm it.</p>
+        <p className="muted">No connection for a live conversation? Record the whole visit as one voice note. It stays on this phone and is sent when the signal returns while this tab is open, or when you press sync. Nothing is saved until you check the record and confirm it.</p>
         <div className="rec-bar">
           <button className={recording ? 'rec on' : 'rec'} disabled={busy || !!unsaved || !!editing} onClick={toggle}>{recording ? 'Stop and keep note' : 'Record voice note'}</button>
           <span className={`pill ${online ? 'risk-none' : 'risk-moderate'}`}>{online ? 'Online' : 'Offline'}</span>

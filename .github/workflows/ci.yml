@@ -50,3 +50,14 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - name: Install browser fixture dependencies
+        run: pip install -r ../backend/requirements-dev.txt playwright
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+      - name: Offline browser acceptance (deterministic extraction)
+        run: python ../eval/browser_offline_test.py
