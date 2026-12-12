@@ -305,3 +305,22 @@ def test_firestore_emulator_optional():
             repo.compare_and_swap(wid, one.version, encode({"test": 3}))
     finally:
         repo.ref(wid).delete()
+
+
+async def test_offline_edit_survives_restart_and_rejects_stale_confirm(repo):
+    ws=create(repo)
+    payload={"transcript":"Priya Devi MCP 4471 no danger signs","beneficiary_query":"4471","visit_type":"anc",
+             "gestational_weeks":30,"bp_systolic":150,"bp_diastolic":100,"hb_g_dl":7.2,"weight_kg":56,"danger_signs":[]}
+    async def generate(**kw):
+        return SimpleNamespace(text=json.dumps(payload))
+    ws.offline.generate=generate
+    n=await ws.offline.ingest(b"fixture","asha",None)
+    old=n["visit"]["draft_revision"]
+    result=await ws.offline.edit(n["id"],"asha",old,{"weight_kg":60})
+    new=result["note"]["visit"]["draft_revision"]
+    ws=reopen(repo,ws)
+    assert new != old and ws.offline.list()[0]["visit"]["draft"]["weight_kg"]==60
+    assert not (await ws.offline.confirm(n["id"],"asha",old))["result"]["ok"]
+    assert (await ws.offline.confirm(n["id"],"asha",new))["note"]["durable"]
+    ws=reopen(repo,ws)
+    assert len(ws.store.visits)==len(ws.store.incentives)==1

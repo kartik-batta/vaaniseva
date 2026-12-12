@@ -31,10 +31,14 @@ export class LiveSession {
     this.agentPlaying = false
     this.bargeStartAt = null
     this.awaitingFirstAudio = false
+    this.vadEndAt = null
+    this.pendingPlayback = null
+    this.rttMs = null
+    this.pingAt = null
   }
 
   get resumeKey() {
-    return `vaaniseva-resume-${this.visitId}`
+    return `vaaniseva-resume-${this.workspace}-${this.visitId}`
   }
 
   async start() {
@@ -54,6 +58,13 @@ export class LiveSession {
     this.playNode = new AudioWorkletNode(this.playCtx, 'playback-processor')
     this.playNode.port.onmessage = (e) => {
       this.agentPlaying = e.data.playing
+      if (e.data.playing && this.pendingPlayback) {
+        const m = this.pendingPlayback; this.pendingPlayback = null
+        m.playback_queue_ms = Math.max(0, Math.round(performance.now() - m.receivedAt))
+        delete m.receivedAt
+        this.send({type:'metric', ...m})
+        this.onEvent({type:'playback_metric', ...m})
+      }
     }
     this.playNode.connect(this.playCtx.destination)
     this.connect()
@@ -71,7 +82,10 @@ export class LiveSession {
     ws.binaryType = 'arraybuffer'
     ws.onmessage = (e) => this.onMessage(e.data)
     ws.onclose = (e) => {
+      this.pendingPlayback = null; this.awaitingFirstAudio = false; this.vadEndAt = null
+      this.playNode?.port.postMessage('flush')
       if (this.stopped) return this.onStatus('stopped')
+      this.onEvent({type:'error',message:'Audio connection interrupted. Repeat unacknowledged input after reconnecting.'})
       if (e.code === 4401) { window.dispatchEvent(new Event('vaaniseva-auth-required')); return this.onStatus('disconnected') }
       if (e.code === 4403) { sessionStorage.removeItem(this.resumeKey); return this.onStatus('disconnected') }
       if (this.retries < 3) {
@@ -95,13 +109,18 @@ export class LiveSession {
       }
       this.quietFrames = 0
       this.lastVoiceAt = now
+      this.vadEndAt = null
       this.awaitingFirstAudio = true
     } else {
       this.floor = this.floor * 0.995 + rms * 0.005
-      if (this.speaking && ++this.quietFrames > 15) this.speaking = false
+      if (this.speaking && ++this.quietFrames > 15) { this.speaking = false; this.vadEndAt = now }
     }
     this.onLevel(Math.min(1, rms * 8), this.speaking)
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
+    if (this.ws.bufferedAmount > 65536) {
+      this.onEvent({type:'error',message:'Network too slow for live PCM. Use voice notes; unacknowledged speech must be repeated.'})
+      this.ws.close(4008,'uplink congestion'); return
+    }
     const gated = this.noiseGate && !this.speaking && !voiced
     this.ws.send(gated ? new ArrayBuffer(pcm.byteLength) : pcm)
   }
@@ -117,14 +136,22 @@ export class LiveSession {
     if (evt.type === 'ready') {
       this.retries = 0
       this.onStatus('live')
+      this.pingAt = performance.now(); this.send({type:'ping'})
+    } else if (evt.type === 'pong' && this.pingAt !== null) {
+      this.rttMs = Math.round(now-this.pingAt); this.pingAt = null
+      this.onEvent({type:'network_metric',rtt_ms:this.rttMs})
     } else if (evt.type === 'agent_audio_start') {
       if (this.awaitingFirstAudio && this.lastVoiceAt > this.lastAgentStartAt) {
         evt.ttfa_ms = Math.round(now - this.lastVoiceAt)
-        this.send({ type: 'metric', turn: evt.turn, ttfa_ms: evt.ttfa_ms })
+        this.send({ type: 'metric', turn: evt.turn, ttfa_ms: evt.ttfa_ms,
+          ...(this.vadEndAt === null ? {} : {vad_tail_ms: Math.round(this.vadEndAt-this.lastVoiceAt), after_vad_ms:Math.round(now-this.vadEndAt)}),
+          ...(this.rttMs === null ? {} : {ws_rtt_ms:this.rttMs}) })
+        if (!this.agentPlaying) this.pendingPlayback = {turn:evt.turn,receivedAt:now}
       }
       this.awaitingFirstAudio = false
       this.lastAgentStartAt = now
     } else if (evt.type === 'interrupted') {
+      this.pendingPlayback = null
       this.playNode.port.postMessage('flush')
       if (this.bargeStartAt !== null) {
         evt.bargein_ms = Math.round(now - this.bargeStartAt)
@@ -147,6 +174,7 @@ export class LiveSession {
 
   sendText(text) {
     this.lastVoiceAt = performance.now()
+    this.vadEndAt = null
     this.awaitingFirstAudio = true
     this.send({ type: 'text', text })
   }
@@ -156,8 +184,8 @@ export class LiveSession {
     try { this.send({ type: 'audio_end' }) } catch { /* ignore */ }
     this.ws?.close(1000)
     this.stream?.getTracks().forEach((t) => t.stop())
-    await this.capCtx?.close()
-    await this.playCtx?.close()
+    if (this.capCtx && this.capCtx.state !== 'closed') await this.capCtx.close()
+    if (this.playCtx && this.playCtx.state !== 'closed') await this.playCtx.close()
     sessionStorage.removeItem(this.resumeKey)
     this.onStatus('stopped')
   }
