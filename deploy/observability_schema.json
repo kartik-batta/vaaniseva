@@ -1,0 +1,37 @@
+[
+  {
+    "name": "snapshot_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "snapshot_day",
+    "type": "DATE",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "schema_version",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "source",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "metric",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "upper_bound",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "bucket_count",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  }
+]
