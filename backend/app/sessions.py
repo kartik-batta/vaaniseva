@@ -167,6 +167,8 @@ def roles_for(path, method):
         return {"admin"}
     if path in {"/api/metrics", "/api/audit"}:
         return {"admin"}
+    if path == "/api/observability/export" and method == "GET":
+        return {"admin"}
     if path.startswith("/api/actions/followup/") and method == "POST":
         return {"anm", "admin"}
     if path.startswith("/api/actions/"):
