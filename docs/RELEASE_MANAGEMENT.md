@@ -13,11 +13,11 @@ Status: proposed for human review. Companion to [AGILE_PLAN.md](AGILE_PLAN.md), 
 | Cloud Run | vaaniseva, asia-south1 |
 | Revision | vaaniseva-00003-85k |
 | Latest audited main before planning | 665f8187c89f161a9b78864a182df3d3a68cf1c0 |
-| GitHub release/tag | Pending publication by release owner; do not tag main by default |
+| GitHub release/tag | Published v0.1.0; tag verified at deployed SHA on 2026-12-12 |
 | Image digest/configuration | Record from actual Cloud Run revision; not yet captured |
 | Data backup | Pending; current app has in-memory state and ephemeral files |
 
-The release branch was created and verified at the deployed SHA. Do not move its head for new features. Publish the GitHub release using tag v0.1.0 targeting release/v0.1.0, not latest main. Verify the tag resolves to the exact SHA above. Protect release/* and v* tags where repository settings permit; require reviewed PRs and prevent force push/deletion. Release branch protection and GitHub release publication are pending.
+The release branch was created and verified at the deployed SHA. Do not move its head for new features. Publish the GitHub release using tag v0.1.0 targeting release/v0.1.0, not latest main. Verify the tag resolves to the exact SHA above. Protect release/* and v* tags where repository settings permit; require reviewed PRs and prevent force push/deletion. The published tag and protected main/release branch were verified on 2026-12-12. Tag immutability rules, full configuration backup and rollback rehearsal remain unverified. Independent image backup was deferred by the release owner.
 
 ### Release notes (ready for release owner to publish)
 
@@ -55,7 +55,7 @@ This changes production traffic; do not run as part of planning or a routine PR.
 - main: integrated development; all changes via reviewed PR. No direct commits, force pushes, automatic production deployment or unapproved paid evaluation.
 - feat/vs-XX-short-description, fix/vs-XX-short-description, ci/vs-XX-short-description, docs/vs-XX-short-description: one bounded user story or coherent slice, consistent with existing feat/fix/ci/docs conventions.
 - release/v0.1.0: preserved deployed baseline. If an urgent maintenance fix is needed, branch hotfix/vs-XX-description from the release branch, review against that branch, verify and publish a new patch tag (e.g. v0.1.1) after explicit deployment approval; backport the fix to main via PR. Never move an existing release tag.
-- Next candidate: propose release/v0.2.0 only after acceptance, with immutable v0.2.0 tag and exact-commit CI and deployment evidence. Do not create it now.
+- Next candidate: propose v0.2.0-rc.1 after review and exact-commit CI. It is not stable or production-approved. See RELEASE_CANDIDATE.md for the separate evidence gates. Do not create a release branch/tag or deploy from this preparation PR.
 - Keep production traffic on the current revision until an approved candidate has passed release criteria. A main merge is not a release.
 
 ## 4. Backlog refinement (existing Scrum-lite)

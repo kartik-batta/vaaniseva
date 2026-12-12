@@ -192,7 +192,7 @@ def render(report):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--results", type=Path, default=Path(__file__).parent / "results")
-    p.add_argument("--tasks", type=Path, default=Path(__file__).parent / "tasks/sample_tasks.json")
+    p.add_argument("--tasks", type=Path, default=Path(__file__).parent / "tasks/benchmark_tasks.json")
     p.add_argument("--steps-json", default=None)
     a = p.parse_args()
     expected = {"sha": os.getenv("GITHUB_SHA", ""), "run_id": os.getenv("GITHUB_RUN_ID", ""),

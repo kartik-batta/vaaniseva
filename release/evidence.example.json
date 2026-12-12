@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "candidate_sha": null,
+  "proposed_tag": "v0.2.0-rc.1",
+  "ci_run": null,
+  "gates": {
+    "exact_ci": {
+      "status": "pending",
+      "candidate_sha": null,
+      "evidence": null,
+      "reviewer": null
+    },
+    "live_voice_safety": {
+      "status": "pending",
+      "candidate_sha": null,
+      "evidence": null,
+      "reviewer": null
+    },
+    "clinical_review": {
+      "status": "pending",
+      "candidate_sha": null,
+      "evidence": null,
+      "reviewer": null
+    },
+    "human_benchmark": {
+      "status": "pending",
+      "candidate_sha": null,
+      "evidence": null,
+      "reviewer": null
+    },
+    "matched_baselines": {
+      "status": "pending",
+      "candidate_sha": null,
+      "evidence": null,
+      "reviewer": null
+    },
+    "durable_cloud_field": {
+      "status": "pending",
+      "candidate_sha": null,
+      "evidence": null,
+      "reviewer": null
+    },
+    "external_action_scope": {
+      "status": "pending",
+      "candidate_sha": null,
+      "evidence": null,
+      "reviewer": null
+    },
+    "enterprise_scope": {
+      "status": "pending",
+      "candidate_sha": null,
+      "evidence": null,
+      "reviewer": null
+    },
+    "full_visit_cost": {
+      "status": "pending",
+      "candidate_sha": null,
+      "evidence": null,
+      "reviewer": null
+    },
+    "demo_video": {
+      "status": "pending",
+      "candidate_sha": null,
+      "evidence": null,
+      "reviewer": null
+    },
+    "backup_rollback": {
+      "status": "pending",
+      "candidate_sha": null,
+      "evidence": null,
+      "reviewer": null
+    },
+    "approved_deployment": {
+      "status": "pending",
+      "candidate_sha": null,
+      "evidence": null,
+      "reviewer": null
+    }
+  }
+}

@@ -108,3 +108,8 @@ Points use the Fibonacci scale. `S1` and `S2` mark the sprint; `R` is the releas
 - Task success on the spoken benchmark, by noise level
 - p50 and p90 time to first audio
 - Unsafe-write count (target 0)
+
+
+## 9. Release checkpoint (2026-12-12)
+
+The original Dec 11 target is historical; no extension or submission acceptance is assumed. VS-26–36 implementation PRs are merged (71/74 estimated implementation SP, excluding VS-25); VS-37 prepares the final 3 SP. These are not earned acceptance points. Issues #37–49 and related acceptance parents remain open. See [RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md) for evidence, blockers and proposed RC process. Rebaseline with Product Owner; no production deployment, paid evaluation or automatic issue closure.

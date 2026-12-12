@@ -63,6 +63,11 @@ database_pattern="^[a-zA-Z0-9_()-]+$"
 [[ "$FHIR_BACKEND" == "local" || "$FHIR_BACKEND" == "gcp" ]] || { echo "Invalid FHIR_BACKEND"; exit 1; }
 [[ "$FHIR_VALIDATE_ABDM" == "true" || "$FHIR_VALIDATE_ABDM" == "false" ]] || { echo "Invalid FHIR_VALIDATE_ABDM"; exit 1; }
 env_vars="GEMINI_LIVE_MODEL=$MODEL,APP_TIMEZONE=Asia/Kolkata,AGENT_LANGUAGE=hi-IN,FHIR_BACKEND=$FHIR_BACKEND,STATE_BACKEND=$STATE_BACKEND"
+# Source provenance hint, not cryptographic image attestation. Only a clean tracked checkout.
+if [[ -n "${APP_BUILD_SHA:-}" ]]; then
+  [[ "$APP_BUILD_SHA" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$APP_BUILD_SHA" && -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "Build SHA does not match clean checkout"; exit 1; }
+  env_vars+=",APP_BUILD_SHA=$APP_BUILD_SHA"
+fi
 if [[ "$MODEL_BACKEND" == "vertex" ]]; then
   env_vars+=",GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=$PROJECT,GOOGLE_CLOUD_LOCATION=$VERTEX_LOCATION,VERTEX_API_VERSION=$VERTEX_API_VERSION,REQUIRE_REGIONAL_ENDPOINT=$REQUIRE_REGIONAL_ENDPOINT"
 else
