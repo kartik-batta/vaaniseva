@@ -1,45 +1,31 @@
 # VaaniSeva: voice for frontline care
 
-**Live demo:** https://vaaniseva.cloud.run (ask the team for the access code) · [Demo-day runbook](docs/DEMO.md)
+**Existing live prototype:** https://vaaniseva.cloud.run (ask the team for access) · [Release candidate readiness](docs/RELEASE_CANDIDATE.md) · [Demo runbook](docs/DEMO.md)
 
-A real-time voice copilot for India's ASHA health workers, built on the **Gemini Live API** (native audio-to-audio).
+VaaniSeva is a real-time voice copilot for India's ASHA health workers, built on Gemini Live native audio-to-audio. Synthetic-data prototype only; no clinical deployment, diagnosis, treatment or production ABDM certification.
 
-The ASHA speaks a home visit in Hinglish, Tanglish or her own dialect. Gemini fills the visit record, reasons over the mother's past visits and asks only for what is missing. It reads the record back; she can interrupt to correct it. After she says "haan", the agent:
-
-- saves an ABDM-shaped FHIR R4 record
-- flags danger signs using deterministic rules
-- books the referral, requests 102 transport and sends the mother an SMS
-
-All of this happens in one conversation, with latency and cost on screen.
-
-> Prototype with **synthetic data only**. Risk flags come from a rules engine, not the model. A medical officer makes every clinical decision.
+The worker identifies a synthetic beneficiary by name and MCP card, reports the visit in Hinglish or Tanglish, reviews the extracted measurements, interrupts to correct values and explicitly authorizes the complete read-back before saving. Deterministic rules produce risk flags; medical officers make clinical decisions. The candidate saves local FHIR R4-shaped records, optionally persists them in Firestore and supports separate administrator-approved Cloud Healthcare publication. Referrals, government registers, 102, beneficiary SMS, follow-up and incentives remain simulated. A separate opt-in generic connectivity SMS test can target only an approved consenting test recipient.
 
 ## How it works
 
-```
-Browser (React PWA)                      FastAPI server                          Google
-───────────────────                      ──────────────                          ──────
-mic → AudioWorklet 16 kHz PCM ──ws──▶ LiveBridge ──────────────────────▶ Gemini Live (native audio)
-speaker ◀─ 24 kHz PCM, flush on barge-in ◀── audio, transcripts, interrupted ◀──┘
-                                         │  tool calls
-                                         ▼
-                                    ToolRouter ── rules.py (validate + danger signs, no LLM)
-                                         │      └─ confirmation gate (needs the ASHA's own "haan")
-                                         ▼
-                                  FHIR store (local or Cloud Healthcare API)
-                                  mock adapters: RCH/ANMOL, U-WIN, 102, SMS, incentives
-                                         │
-                                         ▼
-                                 ANM dashboard (SSE live updates), metrics JSONL
-```
+    Browser PWA / AudioWorklet -> FastAPI WebSocket -> Gemini Live (native audio)
+                                 -> serialized ToolRouter -> deterministic rules
+                                 -> verified identity + revision-bound read-back
+                                 -> local FHIR + optional Firestore CAS
+                                 -> mock actions / ANM dashboard
+                                 -> optional administrator Cloud FHIR publication
+                                 -> optional aggregate analytics export
 
-**Safety gates in code, not in the prompt:**
+**Safety gates in code:**
 
-- `save_visit` is refused unless the visit is complete **and** the ASHA's own transcribed words after the last change contain a confirmation (हाँ / haan / theek hai / aamaa / சரி) not followed by a "nahi" or "ruko".
-- Any correction resets the confirmation.
-- Referral, SMS and transport only run after a save. Transport also needs a high or emergency flag.
-- Emergency signs alert the ANM automatically, whatever the conversation state.
-- Repeated identical tool calls are de-duplicated.
+- Verify name and MCP in a completed input transcript; no patient-specific writes before verification.
+- Complete draft, exact observed read-back and explicit save phrase (e.g. "haan save karo", "aamaa save pannunga" or "confirm save") required. Isolated agreement is not sufficient. A correction or interruption invalidates authorization.
+- Emergency internal alerts may precede a save; urgent care must not wait. Transport needs separate explicit authorization and high/emergency flags; no real dispatch.
+- Referral proposals and mock beneficiary notifications require committed visits and appropriate risk/preconditions.
+- Offline review requires separate explicit confirmation of the displayed revision. Audio stays on the device until a durable save receipt or explicit deletion. An authenticated open tab can capture offline; reload requires online session verification.
+- Repeated actions are deduplicated within the supported workflow; cloud/restart acceptance remains pending.
+
+Candidate features are not necessarily deployed at the existing URL. The release candidate is **not yet accepted**. Historical model results do not validate newer commits.
 
 ## Quick start
 
@@ -60,13 +46,11 @@ npm install
 npm run dev                     # http://localhost:5173
 ```
 
-Open the voice console, tap the mic and say: *"Priya Devi ka visit hai, MCP 4471. Saatwa mahina, BP 140 by 90, Hb saat point do, weight chhappan kilo."* Then interrupt the read-back with *"ruko, BP 150 by 100 tha"*, and confirm with *"haan, save karo"*. Switch to **ANM dashboard** to see the high-risk queue, outbox and FHIR counts.
+Open the voice console, tap the mic and say: *"Priya Devi ka visit hai, MCP 4471. Saatwa mahina, BP 140 by 90, Hb saat point do, weight sixty kilo, koi danger sign nahi."* Then interrupt the read-back with *"ruko, BP 150 by 100 tha"*, and confirm with *"haan, save karo"*. Switch to **ANM dashboard** to see the high-risk queue, outbox and FHIR counts.
 
-Pick **Tamil / Tanglish** in the language box for a newborn (HBNC) visit, e.g. *"Lakshmi baby visit, MCP 7730. Baby-ku ezhu naal aachu, weight 2400 grams, temperature 36.9, breastfeeding nalla irukku"*, then confirm with *"aamaa, sari"*.
+Pick **Tamil / Tanglish** in the language box for a newborn (HBNC) visit, e.g. *"Lakshmi baby visit, MCP 7730. Baby-ku ezhu naal aachu, weight 2400 grams, temperature 36.9, breastfeeding nalla irukku, vera danger signs illai"*, then confirm with *"aamaa save pannunga"*.
 
-**Weak signal?** In the **Voice notes** tab the ASHA records the whole visit offline. The note waits in the phone's storage (IndexedDB) and uploads when the signal returns. Gemini then extracts the same fields the live agent uses, and the draft waits for her on-screen confirmation. Rules decide the flags, the raw audio is deleted once she confirms, and referral, SMS and 102 can be triggered from the same card.
-
-No mic or no key? `POST /api/sim/tool` runs any tool without Gemini; the tests show the full flow.
+**Weak signal?** Open Voice notes while authenticated, capture and retain the recording on the device, then synchronize when connectivity returns. Correct extracted values online and confirm the current revision. See [field resilience](docs/FIELD_RESILIENCE.md). Raw PCM is not a proven continuous 2G solution. Local test tools cannot fabricate completed read-back evidence; use deterministic tests for simulation.
 
 ## Sprint 0: check Gemini Live with your key (VS-2)
 

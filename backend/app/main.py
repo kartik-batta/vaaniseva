@@ -250,7 +250,8 @@ async def health() -> dict[str, Any]:
     return {"ok": True, "model": settings.model, "gemini_configured": bool(settings.api_key or settings.use_vertex),
             "state_backend": settings.state_backend, "fhir_backend": settings.fhir_backend,
             "model_backend": "vertex_adc" if settings.use_vertex else "developer_api",
-            "inference_location_verified": False}
+            "inference_location_verified": False,
+            "build_sha": os.getenv("APP_BUILD_SHA", "") if re.fullmatch(r"[a-f0-9]{40}", os.getenv("APP_BUILD_SHA", "")) else None}
 
 
 @app.get("/api/beneficiaries")
