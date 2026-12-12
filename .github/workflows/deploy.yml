@@ -73,6 +73,10 @@ jobs:
           FHIR_STORE_PATH: ${{ vars.FHIR_STORE_PATH }}
           FHIR_VALIDATE_ABDM: ${{ vars.FHIR_VALIDATE_ABDM || 'false' }}
           RUNTIME_SA: ${{ vars.GCP_RUNTIME_SA }}
+          MODEL_BACKEND: ${{ vars.MODEL_BACKEND || 'developer' }}
+          VERTEX_LOCATION: ${{ vars.VERTEX_LOCATION }}
+          VERTEX_API_VERSION: ${{ vars.VERTEX_API_VERSION || 'v1beta1' }}
+          REQUIRE_REGIONAL_ENDPOINT: ${{ vars.REQUIRE_REGIONAL_ENDPOINT || 'true' }}
         run: |
           # The auth step's credentials file must never be uploaded with the source.
           grep -q 'gha-creds' .gcloudignore || { echo "::error::.gcloudignore must exclude gha-creds-*.json"; exit 1; }

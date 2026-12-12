@@ -24,6 +24,8 @@ from pydantic import BaseModel, StrictBool
 from dataclasses import replace
 
 from .config import LIVE_LANGUAGES, settings
+from .genai_client import vertex_configuration
+from .observability import snapshot_metrics
 from .live_bridge import LiveBridge
 from .offline import OfflineNotes
 from .store import LocalFhirStore, Store
@@ -36,6 +38,8 @@ from .persistence import FirestoreRepository, PersistenceError, Conflict, Capaci
 logging.basicConfig(level=logging.INFO)
 
 fhir_store = LocalFhirStore()
+if settings.use_vertex:
+    vertex_configuration()  # validate route, not model availability or regional residency
 store = Store(settings.data_dir, fhir_store)
 routers: dict[str, ToolRouter] = {}
 
@@ -244,7 +248,9 @@ async def logout(request: Request):
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     return {"ok": True, "model": settings.model, "gemini_configured": bool(settings.api_key or settings.use_vertex),
-            "state_backend": settings.state_backend, "fhir_backend": settings.fhir_backend}
+            "state_backend": settings.state_backend, "fhir_backend": settings.fhir_backend,
+            "model_backend": "vertex_adc" if settings.use_vertex else "developer_api",
+            "inference_location_verified": False}
 
 
 @app.get("/api/beneficiaries")
@@ -362,6 +368,15 @@ async def incentives(visit: str | None = None) -> list[dict[str, Any]]:
 async def metrics(limit: int = 200) -> list[dict[str, Any]]:
     """Per-turn latency metrics reported by browsers (also appended to metrics.jsonl)."""
     return list(current.get().store.turn_metrics)[-max(1, min(limit, 1000)):]
+
+
+@app.get("/api/observability/export")
+async def observability_export(request: Request):
+    """Read-only coarse snapshot of the current admin workspace; never export records."""
+    if getattr(request.state, "role", None) != "admin" or not current.get().scoped:
+        raise HTTPException(403, "Scoped admin workspace required")
+    workspace = current.get()
+    return snapshot_metrics(workspace.store.turn_metrics, workspace.store.visits)
 
 
 @app.get("/api/audit")

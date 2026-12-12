@@ -17,6 +17,10 @@ REGION="${REGION:-asia-south1}"
 SERVICE="${SERVICE:-vaaniseva}"
 SECRET="${SECRET:-gemini-api-key}"
 MODEL="${GEMINI_LIVE_MODEL:-gemini-3.8-live}"
+MODEL_BACKEND="${MODEL_BACKEND:-developer}"
+VERTEX_LOCATION="${VERTEX_LOCATION:-}"
+VERTEX_API_VERSION="${VERTEX_API_VERSION:-v1beta1}"
+REQUIRE_REGIONAL_ENDPOINT="${REQUIRE_REGIONAL_ENDPOINT:-true}"
 ALLOW_PUBLIC="${ALLOW_PUBLIC:-false}"
 FHIR_BACKEND="${FHIR_BACKEND:-local}"
 FHIR_STORE_PATH="${FHIR_STORE_PATH:-}"
@@ -35,9 +39,18 @@ FHIR_STORE="${FHIR_STORE:-vaaniseva-fhir}"
 [[ -f Dockerfile ]] || { echo "Run from the repository root"; exit 1; }
 
 echo "Project $PROJECT · region $REGION · service $SERVICE · model $MODEL"
-secrets="GEMINI_API_KEY=$SECRET:latest"
 [[ "$USE_ACCESS_CODE" == "true" ]] || { echo "Secure demo requires APP_ACCESS_CODE"; exit 1; }
-secrets+=",APP_ACCESS_CODE=$ACCESS_SECRET:latest"
+secrets="APP_ACCESS_CODE=$ACCESS_SECRET:latest"
+if [[ "$MODEL_BACKEND" == "developer" ]]; then
+  secrets+=",GEMINI_API_KEY=$SECRET:latest"
+elif [[ "$MODEL_BACKEND" == "vertex" ]]; then
+  [[ "$DEPLOY_ONLY" == "true" && -n "$RUNTIME_SA" ]] || { echo "Vertex requires preprovisioned dedicated runtime SA and DEPLOY_ONLY=true"; exit 1; }
+  [[ "$VERTEX_LOCATION" =~ ^(global|[a-z]+(-[a-z0-9]+)+)$ && "$VERTEX_API_VERSION" =~ ^(v1|v1beta1)$ ]] || { echo "Explicit valid Vertex location and API version required"; exit 1; }
+  [[ "$REQUIRE_REGIONAL_ENDPOINT" =~ ^(true|false)$ ]] || { echo "Invalid regional endpoint policy"; exit 1; }
+  [[ "$REQUIRE_REGIONAL_ENDPOINT" != "true" || "$VERTEX_LOCATION" != "global" ]] || { echo "Global endpoint forbidden"; exit 1; }
+else
+  echo "Invalid MODEL_BACKEND"; exit 1
+fi
 [[ -z "$ANM_SECRET" ]] || secrets+=",APP_ANM_ACCESS_CODE=$ANM_SECRET:latest"
 [[ -z "$ADMIN_SECRET" ]] || secrets+=",APP_ADMIN_ACCESS_CODE=$ADMIN_SECRET:latest"
 [[ "${CREATE_FHIR_STORE:-false}" != "true" ]] || { echo "Use deploy/setup_fhir_store.sh separately"; exit 1; }
@@ -50,6 +63,11 @@ database_pattern="^[a-zA-Z0-9_()-]+$"
 [[ "$FHIR_BACKEND" == "local" || "$FHIR_BACKEND" == "gcp" ]] || { echo "Invalid FHIR_BACKEND"; exit 1; }
 [[ "$FHIR_VALIDATE_ABDM" == "true" || "$FHIR_VALIDATE_ABDM" == "false" ]] || { echo "Invalid FHIR_VALIDATE_ABDM"; exit 1; }
 env_vars="GEMINI_LIVE_MODEL=$MODEL,APP_TIMEZONE=Asia/Kolkata,AGENT_LANGUAGE=hi-IN,FHIR_BACKEND=$FHIR_BACKEND,STATE_BACKEND=$STATE_BACKEND"
+if [[ "$MODEL_BACKEND" == "vertex" ]]; then
+  env_vars+=",GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=$PROJECT,GOOGLE_CLOUD_LOCATION=$VERTEX_LOCATION,VERTEX_API_VERSION=$VERTEX_API_VERSION,REQUIRE_REGIONAL_ENDPOINT=$REQUIRE_REGIONAL_ENDPOINT"
+else
+  env_vars+=",GOOGLE_GENAI_USE_VERTEXAI=false"
+fi
 if [[ "$FHIR_BACKEND" == "gcp" ]]; then
   [[ "$STATE_BACKEND" == "firestore" && -n "$RUNTIME_SA" && -n "$ADMIN_SECRET" ]] || { echo "Cloud FHIR requires Firestore, dedicated runtime SA and admin code"; exit 1; }
   [[ "$FHIR_STORE_PATH" =~ ^projects/[A-Za-z0-9_-]+/locations/[a-z0-9-]+/datasets/[A-Za-z0-9_-]+/fhirStores/[A-Za-z0-9_-]+$ ]] || { echo "Set existing FHIR_STORE_PATH"; exit 1; }
