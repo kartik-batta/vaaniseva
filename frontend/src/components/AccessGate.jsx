@@ -16,6 +16,7 @@ export default function AccessGate({ onLogin, onCancel }) {
   return <div className="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
     <form className="card gate-card" onSubmit={submit}>
       <h2 id="gate-title">Enter access code</h2>
+      <p className="issue"><strong>Synthetic prototype only.</strong> No real patient data or clinical use.</p>
       <p className="muted">Use your ASHA, ANM or administrator demo code. Your workspace is isolated.</p>
       {error && <p className="issue">{error}</p>}
       <label htmlFor="gate-code" className="sr-only">Access code</label>

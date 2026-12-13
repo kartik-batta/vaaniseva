@@ -76,4 +76,18 @@ class Settings:
     price_text_out: float = field(default_factory=lambda: float(os.getenv("PRICE_TEXT_OUT", "4.5")))
 
 
+def validate_synthetic_demo(config: Settings, service: str = "", enabled: bool = False) -> None:
+    """Fail closed on the isolated service; never permit real external actions."""
+    if not enabled and service != "vaaniseva-demo":
+        return
+    if (service != "vaaniseva-demo" or not enabled or config.state_backend != "memory"
+            or config.fhir_backend != "local" or config.fhir_validate_abdm or config.fhir_store_path
+            or config.test_sms_enabled or config.test_sms_account or config.test_sms_token
+            or config.test_sms_sender or config.test_sms_recipient or config.use_vertex
+            or config.local_dev or config.live_diagnostics or not config.api_key
+            or len(config.access_code) < 20 or config.anm_access_code or config.admin_access_code):
+        raise RuntimeError("Unsafe isolated synthetic demo configuration")
+
+
 settings = Settings()
+validate_synthetic_demo(settings, os.getenv("K_SERVICE", ""), _bool("SYNTHETIC_DEMO_ONLY"))

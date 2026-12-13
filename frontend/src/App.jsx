@@ -53,6 +53,7 @@ export default function App() {
           {session.workspace !== 'local' && <><button disabled={noteBusy} onClick={() => { setTab('dash'); setSwitching(true) }}>Switch role</button><button disabled={noteBusy} onClick={logout}>Sign out</button></>}
         </nav>
       </header>
+      <p className="issue pad" role="note"><strong>Synthetic prototype only.</strong> Do not enter real patient information. Not clinically validated; healthcare actions may be simulated. Do not rely on this app for clinical decisions.</p>
       <main><ErrorBoundary key={tab}>{{ voice: <VoiceConsole />, notes: <VoiceNotes onBusy={setNoteBusy} />, dash: <Dashboard role={session.role} />, rec: <Recorder /> }[tab]}</ErrorBoundary></main>
       {error && <p className="issue">{error}</p>}
       {switching && <AccessGate onLogin={accept} onCancel={() => setSwitching(false)} />}
