@@ -26,3 +26,9 @@ References:
 - https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments
 - https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines
 - https://docs.cloud.google.com/run/docs/rollouts-rollbacks-traffic-migration
+
+## RC.2 deployment incident
+
+The first release authentication retry succeeded after updating the WIF condition and service-account binding to the immutable repository/owner-ID subject format. Setup now uses that same format for both environments; do not rerun setup from the old RC.2 checkout. Existing mismatched provider conditions are still refused, not silently overwritten.
+
+The subsequent RC.2 rollout staged a revision at zero traffic but failed the resolved image digest check. The old evidence artifact omitted the actual staged digest, so the exact cause (index vs platform manifest, absent status field, or actual different image) is unconfirmed. The next release builds and pushes only linux/amd64, verifies the registry manifest is a single-platform image rather than an index, and records both expected and observed resolved digests before failing closed. A platform-specific push does not retain index-level attestations; no supply-chain attestation claim. A mismatch still blocks promotion. Never bypass the digest gate or move the existing RC.2 tag. After merge and exact CI, publish a new RC tag/branch. The prior revision identified in the rollout is the traffic rollback target if it still exists and is healthy; no separate service is necessary. Verify actual traffic and retain revision/configuration/image evidence separately. No guarantee of rollback after cancellation, revision removal, or concurrent changes.

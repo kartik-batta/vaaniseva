@@ -76,7 +76,7 @@ jobs:
           echo "### $RELEASE_TAG — $TARGET" >> "$GITHUB_STEP_SUMMARY"
           echo "Source SHA: $SHA" >> "$GITHUB_STEP_SUMMARY"
       - name: Build exact source before cloud authentication
-        run: git archive "$SHA" | docker build -t "vaaniseva-build:$SHA" -
+        run: git archive "$SHA" | docker build --platform linux/amd64 -t "vaaniseva-build:$SHA" -
       - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ env.WIF_PROVIDER }}
@@ -91,9 +91,12 @@ jobs:
           base="$registry/$PROJECT/$IMAGE_REPO/vaaniseva"
           image_tag="$SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           docker tag "vaaniseva-build:$SHA" "$base:$image_tag"
-          docker push "$base:$image_tag" | tee "$RUNNER_TEMP/image-push.txt"
+          docker push --platform linux/amd64 "$base:$image_tag" | tee "$RUNNER_TEMP/image-push.txt"
           digest="$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' "$RUNNER_TEMP/image-push.txt" | tail -1)"
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          # Refuse an OCI index: Cloud Run resolves platform-specific manifests.
+          docker buildx imagetools inspect --raw "$base@$digest" > "$RUNNER_TEMP/image-manifest.json"
+          python3 scripts/verify_release_manifest.py "$RUNNER_TEMP/image-manifest.json"
           echo "IMAGE=$base@$digest" >> "$GITHUB_ENV"
       - name: Stage revision, check health and promote
         run: python3 scripts/release_rollout.py
