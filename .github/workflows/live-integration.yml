@@ -28,7 +28,7 @@ on:
         required: false
         default: ""
       suites:
-        description: "Advanced: smoke,text,audio,scenarios,browser or identity-probe (synthetic diagnostic only)"
+        description: "Advanced: smoke,text,audio,scenarios,browser or identity-probe / anc-probe (synthetic diagnostics only)"
         required: false
         default: ""
       strict:
@@ -69,7 +69,7 @@ jobs:
                 && 'smoke,text,audio,scenarios,browser')
             || 'text,scenarios' }}
       APP_LOCAL_DEV: "true"
-      LIVE_DIAGNOSTICS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.suites == 'identity-probe' && 'true' || 'false' }}
+      LIVE_DIAGNOSTICS: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.suites == 'identity-probe' || github.event.inputs.suites == 'anc-probe') && 'true' || 'false' }}
       STATE_BACKEND: memory
       FHIR_BACKEND: local
       TEST_SMS_ENABLED: "false"
@@ -88,6 +88,14 @@ jobs:
         run: |
           rm -rf eval/results
           mkdir -p eval/results
+          python - <<'PY'
+          import os
+          suites=os.environ["SUITES"]
+          tokens=suites.split(",")
+          allowed={"smoke","text","audio","scenarios","browser"}
+          if suites not in {"identity-probe","anc-probe"} and (not set(tokens)<=allowed or len(tokens)!=len(set(tokens))):
+              raise SystemExit("Unknown or duplicate suite; refusing empty green run")
+          PY
           if [ "$RELEASE_PROFILE" = pre-release ]; then
             [[ "$SUITES" == "text,audio,scenarios,browser" ]] || { echo "::error::Pre-release requires all functional suites"; exit 1; }
             [[ -z "$REQUESTED_MODEL" || "$REQUESTED_MODEL" == gemini-3.8-live ]] || { echo "::error::Pre-release must use the current deployment model"; exit 1; }
@@ -145,20 +153,20 @@ jobs:
           key: tts-${{ hashFiles('eval/tasks/sample_tasks.json', 'eval/synth_audio.py') }}
 
       - name: Make synthetic test audio
-        if: ${{ env.SUITES != 'identity-probe' && hashFiles('eval/audio_tts/.complete') == '' }}
+        if: ${{ env.SUITES != 'identity-probe' && env.SUITES != 'anc-probe' && hashFiles('eval/audio_tts/.complete') == '' }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python eval/synth_audio.py --out eval/audio_tts
 
       - name: Cache test audio (only when every clip came from Gemini TTS)
-        if: ${{ env.SUITES != 'identity-probe' && steps.tts-cache.outputs.cache-hit != 'true' && hashFiles('eval/audio_tts/.complete') != '' }}
+        if: ${{ env.SUITES != 'identity-probe' && env.SUITES != 'anc-probe' && steps.tts-cache.outputs.cache-hit != 'true' && hashFiles('eval/audio_tts/.complete') != '' }}
         uses: actions/cache/save@v4
         with:
           path: eval/audio_tts
           key: tts-${{ hashFiles('eval/tasks/sample_tasks.json', 'eval/synth_audio.py') }}
 
       - name: Make noise and noisy copies
-        if: env.SUITES != 'identity-probe'
+        if: env.SUITES != 'identity-probe' && env.SUITES != 'anc-probe'
         run: |
           python eval/make_noise.py --out eval/noise/synthetic_courtyard.wav
           python eval/make_noisy_set.py --audio-dir eval/audio_tts --noise eval/noise/synthetic_courtyard.wav --snr 10
@@ -191,6 +199,12 @@ jobs:
       - name: Targeted identity diagnostics (typed and synthetic voice)
         if: ${{ !cancelled() && steps.server.outcome == 'success' && env.SUITES == 'identity-probe' }}
         run: python eval/identity_probe.py
+
+      - name: Cached ANC voice workflow and no-tool audio control
+        if: ${{ !cancelled() && steps.server.outcome == 'success' && env.SUITES == 'anc-probe' }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python eval/anc_probe.py
 
       - name: Tasks, typed turns
         id: typed

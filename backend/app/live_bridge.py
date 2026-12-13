@@ -280,6 +280,10 @@ class LiveBridge:
         self._diag("provider_messages")
         if m.usage_metadata:
             self._diag("provider_usage_events")
+        if getattr(m, "voice_activity", None) is not None:
+            self._diag("provider_voice_activity_events")
+        if getattr(m, "voice_activity_detection_signal", None) is not None:
+            self._diag("provider_vad_signal_events")
         if m.tool_call_cancellation:
             self._diag("provider_cancellations")
         # Canceled calls must not be executed or answered later.
@@ -296,8 +300,12 @@ class LiveBridge:
             self._diag("provider_content_events")
             if getattr(sc, "interim_input_transcription", None) is not None:
                 self._diag("provider_interim_input_events")
+            if getattr(sc, "generation_complete", False):
+                self._diag("provider_generation_complete_events")
             if sc.turn_complete:
                 self._diag("provider_turn_complete_events")
+                status = str(getattr(sc, "interaction_status", None)).split(".")[-1]
+                self._diag("provider_completion_status_" + (status if status in {"IDLE", "IN_PROGRESS", "None", "INTERACTION_STATUS_UNSPECIFIED"} else "other"))
             if done:
                 self._diag("provider_idle_completions")
             if sc.interrupted:
@@ -335,9 +343,17 @@ class LiveBridge:
                 await self.send_json({"type": "transcript", "role": "agent", "text": sc.output_transcription.text})
             if sc.model_turn and sc.model_turn.parts:
                 for part in sc.model_turn.parts:
+                    if getattr(part, "text", None):
+                        self._diag("provider_model_text_parts")
+                    if part.inline_data is not None:
+                        self._diag("provider_inline_parts")
+                        if not part.inline_data.data:
+                            self._diag("provider_empty_inline_parts")
                     if part.inline_data and part.inline_data.data:
                         self._diag("provider_audio_parts")
                         self._diag("provider_audio_bytes", len(part.inline_data.data))
+                        if any(part.inline_data.data):
+                            self._diag("provider_nonzero_audio_parts")
                         self.router.on_agent_audio()
                         if not self.turn_started_audio:
                             self.turn_started_audio = True
@@ -422,3 +438,4 @@ class LiveBridge:
                 extra["scheduling"] = types.FunctionResponseScheduling.WHEN_IDLE
             responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result, **extra))
         await session.send_tool_response(function_responses=responses)
+        self._diag("tool_responses_forwarded", len(responses))

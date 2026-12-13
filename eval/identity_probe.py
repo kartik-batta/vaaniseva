@@ -43,12 +43,13 @@ def audio_stats(path):
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
-def cached_source(text):
+def cached_source(text, path=None):
+    path = CACHE if path is None else path
     # Cache marker plus clip metadata; source is synthetic, not human.
-    marker = CACHE.parent.parent / ".complete"
-    if not CACHE.is_file() or not marker.is_file() or not CACHE.with_suffix(".json").is_file():
+    marker = path.parent.parent / ".complete"
+    if not path.is_file() or not marker.is_file() or not path.with_suffix(".json").is_file():
         return None
-    meta = json.loads(CACHE.with_suffix(".json").read_text())
+    meta = json.loads(path.with_suffix(".json").read_text())
     engine = marker.read_text().strip()
     if not engine.startswith("gemini:") or meta.get("source") != "tts:" + engine or meta.get("text") != text:
         return None

@@ -79,7 +79,7 @@ class Conversation:
 
     async def _read(self) -> None:
         async for msg in self.ws:
-            evt = {"type": "audio"} if isinstance(msg, bytes) else json.loads(msg)
+            evt = {"type": "audio", "byte_count": len(msg), "nonzero": any(msg)} if isinstance(msg, bytes) else json.loads(msg)
             self.events.append((time.perf_counter(), evt))
 
     def last(self, kind: str) -> dict[str, Any] | None:
