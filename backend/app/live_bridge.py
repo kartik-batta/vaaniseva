@@ -23,6 +23,7 @@ from .security import redact
 from .store import Store
 from .persistence import PersistenceError
 from .tools import ToolRouter, declarations
+from .transcription import InputLifecycle, interaction_done
 
 log = logging.getLogger("vaaniseva.live")
 
@@ -122,6 +123,7 @@ class LiveBridge:
         self.expose_resume = True
         self.send_lock = asyncio.Lock()
         self.typed_turn = False
+        self.input_lifecycle = InputLifecycle(settings.model)
         self.event_lock = asyncio.Lock()
         self.pending_identity = None
         self.identity_timer = None
@@ -188,7 +190,10 @@ class LiveBridge:
             if msg.get("type") == "websocket.disconnect":
                 return
             if msg.get("bytes"):
-                await session.send_realtime_input(audio=types.Blob(data=msg["bytes"], mime_type=INPUT_MIME))
+                async with self.event_lock:
+                    if not self.typed_turn and any(msg["bytes"]):
+                        self.input_lifecycle.audio()
+                    await session.send_realtime_input(audio=types.Blob(data=msg["bytes"], mime_type=INPUT_MIME))
             elif msg.get("text"):
                 data = json.loads(msg["text"])
                 kind = data.get("type")
@@ -198,12 +203,14 @@ class LiveBridge:
                         await self._finish_pending_identity(session, allow_lookup=False)
                         if not self.router.identity_verified:
                             self.router.invalidate_input()
+                        self.input_lifecycle.reset()
                         self.typed_turn = True
                         self.router.on_user_text(data["text"])
                         await session.send_realtime_input(text=data["text"])
                 elif kind == "review_identity":
                     async with self.event_lock:
                         await self._finish_pending_identity(session, allow_lookup=False)
+                        self.input_lifecycle.reset()
                         result = await self.router.review_identity(data.get("text"), data.get("revision"))
                         await self.send_json({"type": "identity_review_result", "result": result,
                                               "visit": self.router.state()})
@@ -246,21 +253,35 @@ class LiveBridge:
 
     async def _handle(self, m: types.LiveServerMessage, session: Any) -> None:
         # Canceled calls must not be executed or answered later.
+        if m.tool_call_cancellation:
+            self.router.invalidate_input()
+            self.input_lifecycle.reset()
         if m.tool_call_cancellation and self.pending_identity:
             ids = set(m.tool_call_cancellation.ids or [])
             if any(fc.id in ids for fc in self.pending_identity):
                 self._clear_pending_identity()
         sc = m.server_content
+        done = sc is not None and interaction_done(sc)
         if sc is not None:
-            if sc.interrupted or sc.turn_complete:
+            if sc.interrupted or done:
                 await self._finish_pending_identity(session, allow_lookup=False)
             if sc.input_transcription:
                 fragment = sc.input_transcription.text or ""
-                if not self.typed_turn:
-                    self.router.on_user_text(fragment, final=getattr(sc.input_transcription, "finished", None) is True)
+                if not self.typed_turn and not sc.interrupted and not done:
+                    kind = self.input_lifecycle.classify(fragment, getattr(sc.input_transcription, "finished", None))
+                    if kind == "invalid":
+                        # Unexpected second final input in the same interaction:
+                        # revoke evidence rather than append it or guess a boundary.
+                        self.router.invalidate_input()
+                        await self._finish_pending_identity(session, allow_lookup=False)
+                        log.info("ambiguous_input_transcription model=%s", self.s.model)
+                    elif kind != "ignore":
+                        self.router.on_user_text(fragment, final=kind == "final")
+                        log.info("input_transcription_event model=%s completion=%s provider_final=%s",
+                                 self.s.model, kind, getattr(sc.input_transcription, "finished", None))
                 if fragment:
                     await self.send_json({"type": "transcript", "role": "user", "text": fragment})
-                if (not sc.interrupted and not sc.turn_complete and self.pending_identity
+                if (not sc.interrupted and not done and self.pending_identity
                         and self.router.identity_input_complete):
                     await self._finish_pending_identity(session, allow_lookup=True)
             if sc.output_transcription and sc.output_transcription.text:
@@ -277,10 +298,12 @@ class LiveBridge:
                         await self.send_bytes(part.inline_data.data)
             if sc.interrupted:
                 self.router.invalidate_input()
+                self.input_lifecycle.reset()
                 self.turn_started_audio = False
                 await self.send_json({"type": "interrupted", "visit": self.router.state()})
-            if sc.turn_complete:
+            if done:
                 self.router.on_turn_complete()
+                self.input_lifecycle.reset()
                 self.typed_turn = False
                 self.turn_started_audio = False
                 await self.send_json({"type": "turn_complete", "turn": self.turn, "visit": self.router.state()})
@@ -292,7 +315,7 @@ class LiveBridge:
             if (len(calls) == 1 and calls[0].name == "get_beneficiary_history"
                     and not self.router.identity_verified
                     and not self.router.identity_input_complete and not self.typed_turn
-                    and not (sc and (sc.interrupted or sc.turn_complete))):
+                    and not (sc and (sc.interrupted or done))):
                 self.pending_identity = calls
                 self.identity_timer = asyncio.create_task(self._identity_timeout(session))
             else:

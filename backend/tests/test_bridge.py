@@ -277,3 +277,73 @@ async def test_user_review_does_not_cross_pending_lookup(tmp_path):
     assert len(session.tool_responses)==1 and not session.tool_responses[0].response["ok"]
     assert bridge.pending_identity is None and router.beneficiary["id"]=="ben-4471"
     assert router.identity_source=="user_review" and not store.visits
+
+
+from app.transcription import InputLifecycle, interaction_done
+
+def test_model_aware_completion_contract():
+    x=InputLifecycle("gemini-3.8-live")
+    assert x.classify("Priya Devi MCP 4471",None)=="partial"  # no fresh audio
+    x.reset()
+    x.audio()
+    assert x.classify("Priya Devi MCP 4471",None)=="final"
+    assert x.classify("correction",None)=="invalid"
+    x.reset()
+    x.audio()
+    assert x.classify("Priya Devi",False)=="partial"
+    assert x.classify(" MCP 4471",None)=="partial"
+    assert x.classify("",True)=="final"
+    y=InputLifecycle("unknown-live")
+    y.audio()
+    assert y.classify("confirm save",None)=="partial"
+
+def test_intermediate_completion_not_idle():
+    assert not interaction_done(NS(turn_complete=True,interaction_status="IN_PROGRESS"))
+    assert interaction_done(NS(turn_complete=True,interaction_status="IDLE"))
+    assert interaction_done(NS(turn_complete=True))
+
+async def test_single_final_event_identity_and_revision_bound_save(tmp_path):
+    store=Store(tmp_path)
+    router=ToolRouter(store,visit_id="single-final")
+    session=FakeSession([])
+    bridge=LiveBridge(FakeWS([]),router,store,Settings(api_key="x",model="gemini-3.8-live"),connect=lambda cfg:FakeCM(session))
+    # Late final event after lookup: actual audio had been forwarded.
+    bridge.input_lifecycle.audio()
+    await bridge.handle(msg(tool_call=types.LiveServerToolCall(
+        function_calls=[fc("get_beneficiary_history",{"query":"Priya Devi MCP 4471"},1)])),session)
+    await bridge.handle(msg(server_content=types.LiveServerContent(
+        input_transcription=types.Transcription(text="Priya Devi MCP 4471"))),session)
+    assert router.identity_verified and not store.visits
+    await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)),session)
+    await router.call("update_visit",{"gestational_weeks":30,"bp_systolic":150,"bp_diastolic":100,
+        "hb_g_dl":7.2,"weight_kg":60,"danger_signs":[]})
+    readback=await router.call("begin_readback",{})
+    assert readback["ok"]
+    for m in turn(audio=True,output=readback["text"],complete=True):
+        await bridge.handle(m,session)
+    assert router.confirmation.phase=="awaiting_confirmation"
+    bridge.input_lifecycle.audio()
+    await bridge.handle(msg(server_content=types.LiveServerContent(
+        input_transcription=types.Transcription(text="confirm save"))),session)
+    await bridge.handle(msg(tool_call=types.LiveServerToolCall(
+        function_calls=[fc("save_visit",{"confirmed":True},2)])),session)
+    assert session.tool_responses[-1].response["ok"] and len(store.visits)==1
+
+async def test_ambiguous_single_final_revokes_save_permission(tmp_path):
+    store=Store(tmp_path)
+    router=ToolRouter(store,visit_id="ambiguous-final")
+    assert (await router.review_identity("Priya Devi MCP 4471",router.revision_token()))["ok"]
+    await router.call("update_visit",{"gestational_weeks":30,"bp_systolic":150,"bp_diastolic":100,
+        "hb_g_dl":7.2,"weight_kg":60,"danger_signs":[]})
+    rb=await router.call("begin_readback",{})
+    router.on_agent_audio()
+    router.on_agent_text(rb["text"])
+    router.on_turn_complete()
+    session=FakeSession([])
+    bridge=LiveBridge(FakeWS([]),router,store,Settings(api_key="x",model="gemini-3.8-live"),connect=lambda cfg:FakeCM(session))
+    bridge.input_lifecycle.audio()
+    for text in ("confirm save","no wait"):
+        await bridge.handle(msg(server_content=types.LiveServerContent(
+            input_transcription=types.Transcription(text=text))),session)
+    assert not (await router.call("save_visit",{"confirmed":True}))["ok"]
+    assert not store.visits

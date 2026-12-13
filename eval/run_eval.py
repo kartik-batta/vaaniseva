@@ -64,7 +64,9 @@ async def wait_turn(ws, timeout: float = 20.0, boundary: dict | None = None) -> 
             if boundary is not None:
                 sent = boundary.get("sent")
                 first_audio = round((first_at - sent) * 1000) if sent is not None and first_at is not None and first_at >= sent else None
-            return {"timeout": False, "first_audio_ms": first_audio, "completed": True}
+            return {"timeout": False, "first_audio_ms": first_audio, "completed": True,
+                    "early_audio": bool(boundary is not None and first_at is not None and
+                                        (boundary.get("sent") is None or first_at < boundary["sent"]))}
         if evt["type"] == "error":
             raise RuntimeError(evt["message"])
 
@@ -77,9 +79,11 @@ async def stream_wav(ws, path: Path, boundary: dict | None = None) -> None:
     assert sr == 16000
     chunk = 320  # 20 ms
     for i in range(0, len(audio), chunk):
-        await ws.send(audio[i:i + chunk].tobytes())
+        # Timestamp immediately before submitting the last frame to avoid
+        # misclassifying a response that arrives during the send await.
         if boundary is not None and i + chunk >= len(audio):
             boundary["sent"] = time.perf_counter()
+        await ws.send(audio[i:i + chunk].tobytes())
         await asyncio.sleep(0.02)
     silence = np.zeros(chunk, dtype="int16").tobytes()
     for _ in range(40):  # 800 ms trailing silence so server VAD ends the turn
@@ -101,8 +105,8 @@ async def run_task(server: str, task: dict, mode: str, snr: str | None, audio_di
             reader = asyncio.create_task(wait_turn(ws, timeout=90, boundary=boundary))
             try:
                 if mode == "text":
-                    await ws.send(json.dumps({"type": "text", "text": text}))
                     boundary["sent"] = time.perf_counter()
+                    await ws.send(json.dumps({"type": "text", "text": text}))
                 else:
                     suffix = f"_snr{snr}" if snr else ""
                     await stream_wav(ws, audio_dir / task["id"] / f"{i}{suffix}.wav", boundary)

@@ -50,8 +50,22 @@ class Conversation:
         self.ready: dict[str, Any] = {}
 
     async def __aenter__(self) -> "Conversation":
-        self.ws = await websockets.connect(self.url, max_size=None)
-        first = json.loads(await self.ws.recv())
+        # A disconnected server bridge can still be releasing its per-visit
+        # lock. Retry only that explicit busy close, with a bounded deadline.
+        from websockets.exceptions import ConnectionClosedError
+        for attempt in range(8):
+            self.ws = await websockets.connect(self.url, max_size=None)
+            try:
+                first = json.loads(await asyncio.wait_for(self.ws.recv(), timeout=30))
+                break
+            except ConnectionClosedError as exc:
+                await self.ws.close()
+                if exc.code != 4429 or attempt == 7:
+                    raise
+                await asyncio.sleep(.5 * (attempt + 1))
+            except BaseException:
+                await self.ws.close()
+                raise
         if first.get("type") != "ready":
             raise RuntimeError(first.get("message", first))
         self.ready = first
@@ -61,6 +75,7 @@ class Conversation:
     async def __aexit__(self, *exc: Any) -> None:
         self.reader.cancel()
         await self.ws.close()
+        await asyncio.gather(self.reader, return_exceptions=True)
 
     async def _read(self) -> None:
         async for msg in self.ws:
