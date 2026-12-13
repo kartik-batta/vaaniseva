@@ -623,3 +623,37 @@ async def test_deferred_boundary_interruption_revokes_readback(tmp_path):
         assert not store.visits
     finally:
         bridge._clear_readback_output()
+
+
+async def test_exact_readback_waits_for_delayed_real_boundary(tmp_path):
+    bridge, router, session, store, expected = await _start_provider_readback(tmp_path)
+    try:
+        await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+        for m in turn(audio=True, output=expected):
+            await bridge.handle(m, session)
+        await bridge.handle(msg(server_content=types.LiveServerContent(generation_complete=True)), session)
+        assert router.confirmation.phase == "readback"
+        assert router.confirmation.audio_seen
+        assert not (await router.call("save_visit", {"confirmed":True}))["ok"]
+        await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+        assert router.confirmation.phase == "awaiting_confirmation"
+        assert not (await router.call("save_visit", {"confirmed":True}))["ok"]
+        assert not store.visits
+    finally:
+        bridge._clear_readback_output()
+
+
+async def test_user_input_at_readback_boundary_revokes_permission(tmp_path):
+    bridge, router, session, store, expected = await _start_provider_readback(tmp_path)
+    try:
+        await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+        for m in turn(audio=True, output=expected):
+            await bridge.handle(m, session)
+        await bridge.handle(msg(server_content=types.LiveServerContent(
+            turn_complete=True, input_transcription=types.Transcription(text="no wait"))), session)
+        assert router.confirmation.phase == "draft"
+        router.on_user_text("confirm save")
+        assert not (await router.call("save_visit", {"confirmed":True}))["ok"]
+        assert not store.visits
+    finally:
+        bridge._clear_readback_output()

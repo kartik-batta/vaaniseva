@@ -388,10 +388,14 @@ class LiveBridge:
                 self._diag("provider_interim_input_events")
             if getattr(sc, "generation_complete", False):
                 self._diag("provider_generation_complete_events")
+                if self.router.confirmation.phase == "readback":
+                    self._readback_event("generation_complete")
             if sc.turn_complete:
                 self._diag("provider_turn_complete_events")
                 status = str(getattr(sc, "interaction_status", None)).split(".")[-1]
                 self._diag("provider_completion_status_" + (status if status in {"IDLE", "IN_PROGRESS", "None", "INTERACTION_STATUS_UNSPECIFIED"} else "other"))
+                if self.router.confirmation.phase == "readback":
+                    self._readback_event("provider_turn_boundary" if done else "provider_intermediate_boundary")
             if done:
                 self._diag("provider_idle_completions")
             if sc.interrupted:
@@ -405,6 +409,10 @@ class LiveBridge:
                 fragment = sc.input_transcription.text or ""
                 if fragment.strip():
                     self._diag("provider_nonempty_input_events")
+                if fragment.strip() and done and self.router.confirmation.phase == "readback":
+                    self._readback_event("input_at_boundary")
+                    self.router.invalidate_input()
+                    self._clear_readback_output()
                 if not self.typed_turn and not sc.interrupted and not done:
                     kind = self.input_lifecycle.classify(fragment, getattr(sc.input_transcription, "finished", None))
                     self._diag("adapter_" + kind)

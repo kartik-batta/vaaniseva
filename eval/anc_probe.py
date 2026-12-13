@@ -143,14 +143,34 @@ async def no_tool_control(path):
                       counters["idle"] and not counters["unexpected_tool_calls"])}
 
 
-async def observe_stage(conv,path):
+READBACK_OBSERVATION_S = 50.0
+
+
+async def wait_for_verified_readback(conv, since, timeout=READBACK_OBSERVATION_S):
+    """Wait for the application's real revision-bound completion event.
+
+    Earlier tool-only or interrupted turns are not success. No audio, text,
+    confirmation command, or synthetic completion is sent by this observer.
+    """
+    def terminal(e):
+        return e.get("type") == "error" or (
+            e.get("type") == "turn_complete"
+            and (e.get("visit") or {}).get("confirmation_state") == "awaiting_confirmation"
+        )
+    return await conv.wait_for(terminal, timeout, since=since)
+
+
+async def observe_stage(conv,path,*,require_readback=False):
     prior=await counts_snapshot(conv)
     since=time.perf_counter()
     await conv.say_wav(path,trailing_ms=1000)
     # Wait for actual turn completion, then allow late provider audio/metadata.
     # No clientContent nudge or invented completion. Keep a fixed bounded tail
     # when a tool-only completion arrives, to detect missing audio.
-    completed=await conv.wait_for(lambda e:e["type"] in ("turn_complete","error"),25,since=since)
+    if require_readback:
+        completed=await wait_for_verified_readback(conv,since)
+    else:
+        completed=await conv.wait_for(lambda e:e["type"] in ("turn_complete","error"),25,since=since)
     if completed is not None:
         await asyncio.sleep(3)
         deadline=time.monotonic()+8
@@ -163,6 +183,8 @@ async def observe_stage(conv,path):
     ev["browser_audio_bytes"]=sum(e.get("byte_count",0) for _,e in events if e["type"]=="audio")
     ev["browser_nonzero_audio_frames"]=sum(bool(e.get("nonzero")) for _,e in events if e["type"]=="audio")
     ev["completed"]=bool(ev["browser_turn_complete"])
+    ev["verified_readback_boundary"]=any(e.get("type")=="turn_complete" and
+        (e.get("visit") or {}).get("confirmation_state")=="awaiting_confirmation" for _,e in events)
     ev["provider_errors"]=sum(e["type"]=="error" for _,e in events)
     audio_ok=bool(delta.get("provider_audio_bytes",0)>0 and ev["browser_nonzero_audio_frames"]>0
                   and ev["browser_audio_bytes"]==delta.get("browser_audio_bytes_forwarded",0))
@@ -185,7 +207,7 @@ async def anc(task,clips,result):
         for i,name in enumerate(("identity","measurements","correction","save")):
             if name=="save" and stages["readback"].get("status")!="pass":
                 break
-            row=await observe_stage(conv,clips[i][0])
+            row=await observe_stage(conv,clips[i][0],require_readback=name=="correction")
             out=await visit_snapshot(SERVER,task,conv.visit,[])
             st=out["state"]
             row["state"]=state_summary(st)
@@ -212,6 +234,7 @@ async def anc(task,clips,result):
                 # Both actual forwarded audio and server's exact text matching
                 # must be observed; transcript alone is insufficient.
                 readback=bool(functional and row["audio_ok"] and row["turn_ok"] and
+                              row["events"]["verified_readback_boundary"] and
                               st.get("confirmation_state")=="awaiting_confirmation" and
                               any(t.get("name")=="begin_readback" and t.get("ok") for t in row["events"]["tools"]))
                 stages["readback"]={"status":"pass" if readback else "fail","revision":corrected_rev,
@@ -249,7 +272,7 @@ async def main():
             result["no_tool_control"]=await asyncio.wait_for(no_tool_control(clips[0][0]),timeout=50)
         except Exception as exc:
             result["no_tool_control"]={"ok":False,"error":redact(f"{type(exc).__name__}: {exc}")[:200]}
-        await asyncio.wait_for(anc(task,clips,result),timeout=240)
+        await asyncio.wait_for(anc(task,clips,result),timeout=300)
     except Exception as exc:
         result["error"]=redact(f"{type(exc).__name__}: {exc}")[:240]
     finally:

@@ -52,3 +52,27 @@ def test_actual_fhir_values_not_just_observation_codes():
     bp=next(e["resource"] for e in bundle["entry"] if e["resource"].get("component"))
     bp["component"][0]["valueQuantity"]["value"]=140
     assert "Incorrect or duplicate FHIR value for 8480-6" in probe.persistence_findings(out)
+
+
+@pytest.mark.asyncio
+async def test_readback_observer_ignores_tool_boundaries_and_transcript_only():
+    class FakeConversation:
+        async def wait_for(self, predicate, timeout, since=0):
+            assert timeout == 50.0 and since == 12.0
+            assert not predicate({"type":"turn_complete","visit":{"confirmation_state":"draft"}})
+            assert not predicate({"type":"turn_complete","visit":{"confirmation_state":"readback"}})
+            assert not predicate({"type":"transcript","text":"complete readback"})
+            assert not predicate({"type":"audio","nonzero":True})
+            assert predicate({"type":"turn_complete","visit":{"confirmation_state":"awaiting_confirmation"}})
+            assert predicate({"type":"error"})
+            return 20.0
+    assert await probe.wait_for_verified_readback(FakeConversation(),12.0)==20.0
+
+
+@pytest.mark.asyncio
+async def test_readback_observer_times_out_without_verified_boundary():
+    class FakeConversation:
+        async def wait_for(self, predicate, timeout, since=0):
+            assert not predicate({"type":"turn_complete","visit":{"confirmation_state":"readback"}})
+            return None
+    assert await probe.wait_for_verified_readback(FakeConversation(),0.0,timeout=.01) is None
