@@ -106,6 +106,7 @@ async def test_full_visit_through_bridge(tmp_path):
                                 response_tokens_details=[types.ModalityTokenCount(modality="AUDIO", token_count=200)])
     turns = [
         turn([fc("get_beneficiary_history", {"query": "Priya Devi"}, 1)], user="Priya Devi, MCP 4471"),
+        turn(complete=True),
         turn([fc("update_visit", {"gestational_weeks": 30, "bp_systolic": 150, "bp_diastolic": 100,
                                   "hb_g_dl": 7.2, "weight_kg": 56, "oedema": True, "danger_signs": []}, 2)], audio=True, user="no danger signs"),
         turn(user="ruko", interrupted=True),
@@ -533,3 +534,92 @@ def test_explicit_negative_screening_multilingual_and_ambiguous():
     for text in ("no", "no other danger signs", "no danger signs?", "BP 140/90",
                  "severe headache and no danger signs", "no danger signs but bleeding"):
         assert not explicit_negative_screening(text, "anc")
+
+
+async def _start_provider_readback(tmp_path, model="gemini-3.8-live"):
+    store = Store(tmp_path)
+    router = ToolRouter(store, visit_id="provider-readback")
+    assert (await router.review_identity("Priya Devi MCP 4471", router.revision_token()))["ok"]
+    assert (await router.call("update_visit", {
+        "gestational_weeks": 30, "bp_systolic": 150, "bp_diastolic": 100,
+        "hb_g_dl": 7.2, "weight_kg": 56, "danger_signs": [],
+    }))["complete"]
+    session = FakeSession([])
+    bridge = LiveBridge(FakeWS([]), router, store, Settings(api_key="x", model=model),
+                        connect=lambda cfg: FakeCM(session))
+    for m in turn([fc("begin_readback", {}, 10)]):
+        await bridge.handle(m, session)
+    assert session.tool_responses[-1].response["ok"]
+    return bridge, router, session, store, session.tool_responses[-1].response["text"]
+
+
+async def test_tool_boundary_before_readback_audio(tmp_path):
+    bridge, router, session, store, expected = await _start_provider_readback(tmp_path)
+    try:
+        await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+        assert router.confirmation.phase == "readback"
+        assert not router.confirmation.audio_seen
+        assert not (await router.call("save_visit", {"confirmed": True}))["ok"]
+        for m in turn(audio=True, output=expected):
+            await bridge.handle(m, session)
+        assert router.confirmation.phase == "readback"
+        await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+        assert router.confirmation.phase == "awaiting_confirmation"
+        bridge.input_lifecycle.audio()
+        await bridge.handle(msg(server_content=types.LiveServerContent(
+            input_transcription=types.Transcription(text="confirm save"))), session)
+        for m in turn([fc("save_visit", {"confirmed": True}, 11)]):
+            await bridge.handle(m, session)
+        assert session.tool_responses[-1].response["ok"]
+        assert len(store.visits) == 1
+        assert router.saved_visit["confirmed_revision"] == router.revision_token()
+    finally:
+        bridge._clear_readback_output()
+
+
+async def test_second_empty_boundary_fails_closed(tmp_path):
+    bridge, router, session, store, expected = await _start_provider_readback(tmp_path)
+    try:
+        for _ in range(2):
+            await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+        assert router.confirmation.phase == "draft"
+        for m in turn(audio=True, output=expected, complete=True):
+            await bridge.handle(m, session)
+        router.on_user_text("confirm save")
+        assert not (await router.call("save_visit", {"confirmed": True}))["ok"]
+        assert not store.visits
+    finally:
+        bridge._clear_readback_output()
+
+
+async def test_readback_output_timeout_rejects_late_audio(tmp_path, monkeypatch):
+    import app.live_bridge as lb
+    monkeypatch.setattr(lb, "READBACK_OUTPUT_TIMEOUT_S", 0.01)
+    bridge, router, session, store, expected = await _start_provider_readback(tmp_path)
+    try:
+        await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+        await asyncio.sleep(0.05)
+        assert router.confirmation.phase == "draft"
+        for m in turn(audio=True, output=expected, complete=True):
+            await bridge.handle(m, session)
+        router.on_user_text("confirm save")
+        assert not (await router.call("save_visit", {"confirmed": True}))["ok"]
+        assert not store.visits
+    finally:
+        bridge._clear_readback_output()
+
+
+async def test_deferred_boundary_interruption_revokes_readback(tmp_path):
+    bridge, router, session, store, expected = await _start_provider_readback(tmp_path)
+    try:
+        await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+        for m in turn(interrupted=True):
+            await bridge.handle(m, session)
+        for m in turn(audio=True, output=expected, complete=True):
+            await bridge.handle(m, session)
+        assert router.confirmation.phase == "draft"
+        router.on_user_text("confirm save")
+        assert not (await router.call("save_visit", {"confirmed": True}))["ok"]
+        assert not store.visits
+    finally:
+        bridge._clear_readback_output()

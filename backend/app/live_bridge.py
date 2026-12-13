@@ -31,6 +31,7 @@ log = logging.getLogger("vaaniseva.live")
 
 INPUT_MIME = "audio/pcm;rate=16000"
 IDENTITY_TRANSCRIPT_WAIT_S = 1.0
+READBACK_OUTPUT_TIMEOUT_S = 45.0
 
 
 def build_config(s: Settings, resume_handle: str | None = None, safe: bool = False) -> types.LiveConnectConfig:
@@ -126,6 +127,10 @@ class LiveBridge:
         self.send_lock = asyncio.Lock()
         self.typed_turn = False
         self.readback_completion_seen = False
+        self.readback_output_deadline = None
+        self.readback_output_revision = None
+        self.readback_empty_boundary_seen = False
+        self.readback_timer = None
         self.input_lifecycle = InputLifecycle(settings.model)
         self.event_lock = asyncio.Lock()
         self.pending_identity = None
@@ -137,6 +142,34 @@ class LiveBridge:
     def _diag(self, key: str, count: int = 1) -> None:
         if self.diagnostics is not None:
             self.diagnostics[key] += count
+
+    def _clear_readback_output(self) -> None:
+        timer, self.readback_timer = self.readback_timer, None
+        if timer and timer is not asyncio.current_task():
+            timer.cancel()
+        self.readback_output_deadline = None
+        self.readback_output_revision = None
+        self.readback_empty_boundary_seen = False
+
+    def _arm_readback_output(self) -> None:
+        self._clear_readback_output()
+        self.readback_output_revision = self.router.confirmation.revision
+        self.readback_output_deadline = time.monotonic() + READBACK_OUTPUT_TIMEOUT_S
+        self.readback_timer = asyncio.create_task(self._readback_output_timeout())
+
+    async def _readback_output_timeout(self) -> None:
+        await asyncio.sleep(READBACK_OUTPUT_TIMEOUT_S)
+        async with self.event_lock:
+            if self.readback_timer is asyncio.current_task():
+                self._expire_readback_output()
+
+    def _expire_readback_output(self) -> None:
+        if (self.router.confirmation.phase == "readback"
+                and self.router.confirmation.revision == self.readback_output_revision):
+            self._readback_event("output_timeout")
+            self._diag("readback_output_timeout")
+            self.router.invalidate_readback()
+        self._clear_readback_output()
 
     def _readback_event(self, event: str) -> None:
         # Local synthetic diagnostics only. Never emit text, identifiers,
@@ -201,6 +234,7 @@ class LiveBridge:
                     task.cancel()
             await asyncio.gather(up, down, return_exceptions=True)
             self._clear_pending_identity()
+            self._clear_readback_output()
             self.router.invalidate_input()
             if self.diagnostics is not None:
                 log.info('synthetic_live_diagnostics %s', json.dumps(dict(self.diagnostics), sort_keys=True))
@@ -303,6 +337,9 @@ class LiveBridge:
 
     async def _handle(self, m: types.LiveServerMessage, session: Any) -> None:
         self._diag("provider_messages")
+        if (self.readback_output_deadline is not None
+                and time.monotonic() >= self.readback_output_deadline):
+            self._expire_readback_output()
         if m.usage_metadata:
             self._diag("provider_usage_events")
         if getattr(m, "voice_activity", None) is not None:
@@ -313,6 +350,7 @@ class LiveBridge:
             self._diag("provider_cancellations")
         # Canceled calls must not be executed or answered later.
         if m.tool_call_cancellation:
+            self._clear_readback_output()
             if self.router.confirmation.phase == "readback":
                 self._readback_event("cancelled")
             self.router.invalidate_input()
@@ -408,8 +446,9 @@ class LiveBridge:
                             self._diag("provider_nonzero_audio_parts")
                         first_readback_audio = (self.router.confirmation.phase == "readback"
                                                 and not self.router.confirmation.audio_seen)
-                        self.router.on_agent_audio()
-                        if first_readback_audio:
+                        if any(part.inline_data.data):
+                            self.router.on_agent_audio()
+                        if first_readback_audio and self.router.confirmation.audio_seen:
                             self._readback_event("first_audio")
                         if not self.turn_started_audio:
                             self.turn_started_audio = True
@@ -418,12 +457,44 @@ class LiveBridge:
                         await self.send_bytes(part.inline_data.data)
                         self._diag("browser_audio_bytes_forwarded", len(part.inline_data.data))
             if sc.interrupted:
+                self._clear_readback_output()
                 if self.router.confirmation.phase == "readback":
                     self._readback_event("interrupted")
                 self.router.invalidate_input()
                 self.input_lifecycle.reset()
                 self.turn_started_audio = False
                 await self.send_json({"type": "interrupted", "visit": self.router.state()})
+            # Gemini 3.8 may emit the tool-only turn boundary before the
+            # spoken response. Allow exactly one such boundary, only for a
+            # successful begin_readback sent through this bridge, before any
+            # output evidence. Do not synthesize a successful completion.
+            c = self.router.confirmation
+            if (done and self.s.model == "gemini-3.8-live"
+                    and c.phase == "readback"
+                    and self.readback_output_revision == c.revision == self.router.revision_token()
+                    and self.readback_output_deadline is not None
+                    and time.monotonic() < self.readback_output_deadline
+                    and not self.readback_empty_boundary_seen
+                    and not c.audio_seen and not c.observed
+                    and not sc.interrupted and not sc.input_transcription
+                    and not getattr(sc, "interim_input_transcription", None)
+                    and not sc.output_transcription and not sc.model_turn
+                    and not m.tool_call and not m.tool_call_cancellation
+                    and not getattr(m, "voice_activity", None)
+                    and not getattr(m, "voice_activity_detection_signal", None)):
+                self.readback_empty_boundary_seen = True
+                self._diag("readback_tool_boundary_deferred")
+                self._readback_event("tool_boundary_deferred")
+                # Clear input evidence at the genuine provider boundary;
+                # retain only the pending revision-bound readback.
+                self.router.identity_turn = ""
+                self.router.identity_input_complete = False
+                self.router.identity_overflow = False
+                self.router.transport_revision = None
+                self.input_lifecycle.reset()
+                self.typed_turn = False
+                self.turn_started_audio = False
+                done = False
             if done:
                 before = self.router.confirmation.phase
                 if before == "readback":
@@ -437,6 +508,7 @@ class LiveBridge:
                     if not c.observed.strip():
                         self._diag("readback_empty_transcript")
                 self.router.on_turn_complete()
+                self._clear_readback_output()
                 after = self.router.confirmation.phase
                 self.readback_completion_seen = (
                     before == "readback" and after == "awaiting_confirmation"
@@ -498,6 +570,10 @@ class LiveBridge:
                 result = await self.router.call_live(fc.name, fc.args or {})
             if fc.name == "begin_readback" and result.get("ok"):
                 self._readback_event("begin")
+            elif self.readback_output_revision is not None and (
+                    self.router.confirmation.phase != "readback"
+                    or self.router.confirmation.revision != self.readback_output_revision):
+                self._clear_readback_output()
             if fc.name == "get_beneficiary_history":
                 self._diag("identity_verified_results" if result.get("identity_verified") else "identity_refused_results")
             if fc.name == "get_beneficiary_history" and not result.get("identity_verified"):
@@ -518,4 +594,7 @@ class LiveBridge:
                 extra["scheduling"] = types.FunctionResponseScheduling.WHEN_IDLE
             responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result, **extra))
         await session.send_tool_response(function_responses=responses)
+        if (any(r.name == "begin_readback" and r.response.get("ok") for r in responses)
+                and self.router.confirmation.phase == "readback"):
+            self._arm_readback_output()
         self._diag("tool_responses_forwarded", len(responses))
