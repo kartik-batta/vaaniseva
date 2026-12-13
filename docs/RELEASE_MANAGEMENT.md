@@ -95,3 +95,7 @@ Release owner verifies branch/tag SHA, deployment run, immutable image digest, d
 ## Release-driven deployment automation
 
 See [RELEASE_AUTOMATION.md](RELEASE_AUTOMATION.md). Once configured, published prerelease tags deploy to the candidate service after exact-commit CI; stable release jobs require explicit exact-SHA approval. The historical main-only workflow has been replaced. No release publication, IAM setup or cloud rollout occurs from merging this PR.
+
+## RC.4 / v0.2.0 checkpoint (2026-12-13)
+
+See [V0.2.0_RELEASE_READINESS.md](V0.2.0_RELEASE_READINESS.md) for the published source candidate, failed deployment gate, measured functional results, deferred backlog and stable qualification requirements. Existing gates and rollback policy remain unchanged.

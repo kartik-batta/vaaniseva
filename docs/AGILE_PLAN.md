@@ -113,3 +113,7 @@ Points use the Fibonacci scale. `S1` and `S2` mark the sprint; `R` is the releas
 ## 9. Release checkpoint (2026-12-12)
 
 The original Dec 11 target is historical; no extension or submission acceptance is assumed. VS-26–36 implementation PRs are merged (71/74 estimated implementation SP, excluding VS-25); VS-37 prepares the final 3 SP. These are not earned acceptance points. Issues #37–49 and related acceptance parents remain open. See [RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md) for evidence, blockers and proposed RC process. Rebaseline with Product Owner; no production deployment, paid evaluation or automatic issue closure.
+
+## 10. RC.4 release evidence and backlog (2026-12-13)
+
+PR #66 merged; RC.4 source published, deployment blocked. See [V0.2.0_RELEASE_READINESS.md](V0.2.0_RELEASE_READINESS.md) for proposed priorities mapped to existing stories and objective exit criteria. Do not close acceptance issues or count earned points from partial functional evidence. PO to approve next sprint scope and budget.
