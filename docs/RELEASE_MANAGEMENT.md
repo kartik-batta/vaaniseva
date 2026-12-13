@@ -99,3 +99,7 @@ See [RELEASE_AUTOMATION.md](RELEASE_AUTOMATION.md). Once configured, published p
 ## RC.4 / v0.2.0 checkpoint (2026-12-13)
 
 See [V0.2.0_RELEASE_READINESS.md](V0.2.0_RELEASE_READINESS.md) for the published source candidate, failed deployment gate, measured functional results, deferred backlog and stable qualification requirements. Existing gates and rollback policy remain unchanged.
+
+## Current operational baseline (2026-12-13)
+
+The baseline in section 1 is historical. Use [DEPLOYMENT_BASELINE.md](DEPLOYMENT_BASELINE.md) for the currently observed serving revisions, partial configuration backup procedure and environment-specific rollback runbook. Do not use the historical revision as an assumed current rollback target. No rollback, backup completion or release acceptance is claimed.
