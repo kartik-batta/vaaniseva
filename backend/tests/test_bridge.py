@@ -347,3 +347,30 @@ async def test_ambiguous_single_final_revokes_save_permission(tmp_path):
             input_transcription=types.Transcription(text=text))),session)
     assert not (await router.call("save_visit",{"confirmed":True}))["ok"]
     assert not store.visits
+
+
+async def test_probe_counts_are_local_opt_in_and_content_free(tmp_path):
+    store=Store(tmp_path)
+    router=ToolRouter(store,visit_id="diag")
+    session=FakeSession([])
+    incoming=[{"type":"websocket.receive","bytes":b"\x01\x00"*320},
+              {"type":"websocket.receive","bytes":b"\x00"*640},
+              {"type":"websocket.receive","text":json.dumps({"type":"audio_end"})},
+              {"type":"websocket.receive","text":json.dumps({"type":"probe_snapshot"})},
+              {"type":"websocket.disconnect"}]
+    ws=FakeWS(incoming)
+    bridge=LiveBridge(ws,router,store,Settings(api_key="x",local_dev=True,live_diagnostics=True),connect=lambda cfg:FakeCM(session))
+    await bridge.handle(msg(server_content=types.LiveServerContent(input_transcription=types.Transcription(text="private-example",finished=False))),session)
+    await bridge._uplink(session)
+    counts=next(e["counts"] for e in ws.sent_text if e["type"]=="probe_snapshot")
+    assert counts["audio_frames_received"]==counts["audio_frames_forwarded"]==2
+    assert counts["audio_bytes_forwarded"]==1280 and counts["nonzero_audio_frames_received"]==1
+    assert counts["audio_end_forwarded"]==1 and counts["provider_input_transcription_events"]==1
+    assert counts["input_finished_false"]==1 and counts["adapter_partial"]==1
+    assert "private-example" not in json.dumps(counts)
+    for local,enabled in ((True,False),(False,True),(False,False)):
+        ws=FakeWS(incoming)
+        bridge=LiveBridge(ws,router,store,Settings(api_key="x",local_dev=local,live_diagnostics=enabled),connect=lambda cfg:FakeCM(session))
+        await bridge._uplink(session)
+        assert bridge.diagnostics is None
+        assert not any(e["type"]=="probe_snapshot" for e in ws.sent_text)

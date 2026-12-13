@@ -43,6 +43,7 @@ class Settings:
     anm_access_code: str = field(default_factory=lambda: os.getenv("APP_ANM_ACCESS_CODE", ""))
     admin_access_code: str = field(default_factory=lambda: os.getenv("APP_ADMIN_ACCESS_CODE", ""))
     local_dev: bool = field(default_factory=lambda: _bool("APP_LOCAL_DEV") and not os.getenv("K_SERVICE"))
+    live_diagnostics: bool = field(default_factory=lambda: _bool("LIVE_DIAGNOSTICS"))
     offline_model: str = field(default_factory=lambda: os.getenv("OFFLINE_MODEL", "gemini-flash-latest"))
     voice: str = field(default_factory=lambda: os.getenv("GEMINI_VOICE", "Kore"))
     language_code: str = field(default_factory=lambda: os.getenv("AGENT_LANGUAGE", "hi-IN"))

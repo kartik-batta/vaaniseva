@@ -12,6 +12,7 @@ import contextlib
 import json
 import logging
 import time
+from collections import Counter
 from typing import Any, Awaitable, Callable
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -127,6 +128,13 @@ class LiveBridge:
         self.event_lock = asyncio.Lock()
         self.pending_identity = None
         self.identity_timer = None
+        # Explicitly enabled only for isolated local synthetic tests. Main also
+        # removes the flag for non-loopback/authenticated deployments.
+        self.diagnostics = Counter() if settings.local_dev and settings.live_diagnostics else None
+
+    def _diag(self, key: str, count: int = 1) -> None:
+        if self.diagnostics is not None:
+            self.diagnostics[key] += count
 
     async def send_json(self, obj: dict[str, Any]) -> None:
         async with self.send_lock:
@@ -143,8 +151,10 @@ class LiveBridge:
             try:
                 session_cm = self.connect(build_config(self.s, resume_handle, safe=safe))
                 session = await session_cm.__aenter__()
+                self._diag('connection_safe_config' if safe else 'connection_full_config')
                 break
             except Exception as exc:  # noqa: BLE001 - surface any connect error to the client
+                self._diag("connect_failures")
                 log.warning("Live connect failed (safe=%s): %s", safe, redact(exc))
                 session_cm = None
                 if safe:
@@ -171,6 +181,8 @@ class LiveBridge:
             await asyncio.gather(up, down, return_exceptions=True)
             self._clear_pending_identity()
             self.router.invalidate_input()
+            if self.diagnostics is not None:
+                log.info('synthetic_live_diagnostics %s', json.dumps(dict(self.diagnostics), sort_keys=True))
             with contextlib.suppress(Exception):
                 await session_cm.__aexit__(None, None, None)
 
@@ -190,10 +202,16 @@ class LiveBridge:
             if msg.get("type") == "websocket.disconnect":
                 return
             if msg.get("bytes"):
+                self._diag("audio_frames_received")
+                self._diag("audio_bytes_received", len(msg["bytes"]))
+                if any(msg["bytes"]):
+                    self._diag("nonzero_audio_frames_received")
                 async with self.event_lock:
                     if not self.typed_turn and any(msg["bytes"]):
                         self.input_lifecycle.audio()
                     await session.send_realtime_input(audio=types.Blob(data=msg["bytes"], mime_type=INPUT_MIME))
+                    self._diag("audio_frames_forwarded")
+                    self._diag("audio_bytes_forwarded", len(msg["bytes"]))
             elif msg.get("text"):
                 data = json.loads(msg["text"])
                 kind = data.get("type")
@@ -207,6 +225,7 @@ class LiveBridge:
                         self.typed_turn = True
                         self.router.on_user_text(data["text"])
                         await session.send_realtime_input(text=data["text"])
+                        self._diag("typed_turns_forwarded")
                 elif kind == "review_identity":
                     async with self.event_lock:
                         await self._finish_pending_identity(session, allow_lookup=False)
@@ -216,6 +235,12 @@ class LiveBridge:
                                               "visit": self.router.state()})
                 elif kind == "audio_end":
                     await session.send_realtime_input(audio_stream_end=True)
+                    self._diag("audio_end_forwarded")
+                elif kind == "probe_snapshot" and self.diagnostics is not None:
+                    async with self.event_lock:
+                        counts = dict(self.diagnostics)
+                        log.info("synthetic_live_diagnostics %s", json.dumps(counts, sort_keys=True))
+                        await self.send_json({"type": "probe_snapshot", "counts": counts})
                 elif kind == "ping":
                     await self.send_json({"type": "pong"})
                 elif kind == "metric":
@@ -252,6 +277,11 @@ class LiveBridge:
             await self._handle(m, session)
 
     async def _handle(self, m: types.LiveServerMessage, session: Any) -> None:
+        self._diag("provider_messages")
+        if m.usage_metadata:
+            self._diag("provider_usage_events")
+        if m.tool_call_cancellation:
+            self._diag("provider_cancellations")
         # Canceled calls must not be executed or answered later.
         if m.tool_call_cancellation:
             self.router.invalidate_input()
@@ -263,12 +293,27 @@ class LiveBridge:
         sc = m.server_content
         done = sc is not None and interaction_done(sc)
         if sc is not None:
+            self._diag("provider_content_events")
+            if getattr(sc, "interim_input_transcription", None) is not None:
+                self._diag("provider_interim_input_events")
+            if sc.turn_complete:
+                self._diag("provider_turn_complete_events")
+            if done:
+                self._diag("provider_idle_completions")
+            if sc.interrupted:
+                self._diag("provider_interruptions")
             if sc.interrupted or done:
                 await self._finish_pending_identity(session, allow_lookup=False)
             if sc.input_transcription:
+                self._diag("provider_input_transcription_events")
+                marker = getattr(sc.input_transcription, "finished", None)
+                self._diag("input_finished_" + ("true" if marker is True else "false" if marker is False else "none"))
                 fragment = sc.input_transcription.text or ""
+                if fragment.strip():
+                    self._diag("provider_nonempty_input_events")
                 if not self.typed_turn and not sc.interrupted and not done:
                     kind = self.input_lifecycle.classify(fragment, getattr(sc.input_transcription, "finished", None))
+                    self._diag("adapter_" + kind)
                     if kind == "invalid":
                         # Unexpected second final input in the same interaction:
                         # revoke evidence rather than append it or guess a boundary.
@@ -285,17 +330,21 @@ class LiveBridge:
                         and self.router.identity_input_complete):
                     await self._finish_pending_identity(session, allow_lookup=True)
             if sc.output_transcription and sc.output_transcription.text:
+                self._diag("provider_output_transcription_events")
                 self.router.on_agent_text(sc.output_transcription.text)
                 await self.send_json({"type": "transcript", "role": "agent", "text": sc.output_transcription.text})
             if sc.model_turn and sc.model_turn.parts:
                 for part in sc.model_turn.parts:
                     if part.inline_data and part.inline_data.data:
+                        self._diag("provider_audio_parts")
+                        self._diag("provider_audio_bytes", len(part.inline_data.data))
                         self.router.on_agent_audio()
                         if not self.turn_started_audio:
                             self.turn_started_audio = True
                             self.turn += 1
                             await self.send_json({"type": "agent_audio_start", "turn": self.turn})
                         await self.send_bytes(part.inline_data.data)
+                        self._diag("browser_audio_bytes_forwarded", len(part.inline_data.data))
             if sc.interrupted:
                 self.router.invalidate_input()
                 self.input_lifecycle.reset()
@@ -310,6 +359,8 @@ class LiveBridge:
 
         if m.tool_call and m.tool_call.function_calls:
             calls = m.tool_call.function_calls
+            self._diag("provider_tool_calls", len(calls))
+            self._diag("provider_identity_calls", sum(fc.name == "get_beneficiary_history" for fc in calls))
             await self._finish_pending_identity(session, allow_lookup=False)
             # Only the read-only identity lookup may wait; never defer a save or transport.
             if (len(calls) == 1 and calls[0].name == "get_beneficiary_history"
@@ -351,6 +402,8 @@ class LiveBridge:
                           "error": "Final voice transcript unavailable. Ask the ASHA to check and verify both identifiers using the on-screen identity review."}
             else:
                 result = await self.router.call(fc.name, fc.args or {})
+            if fc.name == "get_beneficiary_history":
+                self._diag("identity_verified_results" if result.get("identity_verified") else "identity_refused_results")
             if fc.name == "get_beneficiary_history" and not result.get("identity_verified"):
                 # Diagnostic flags only; no transcript or identifier in service logs.
                 log.info("identity_not_verified final=%s present=%s overflow=%s deferred_refused=%s",

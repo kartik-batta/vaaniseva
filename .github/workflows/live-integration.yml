@@ -28,7 +28,7 @@ on:
         required: false
         default: ""
       suites:
-        description: "Advanced: override the profile with a comma-separated list (smoke,text,audio,scenarios,browser)"
+        description: "Advanced: smoke,text,audio,scenarios,browser or identity-probe (synthetic diagnostic only)"
         required: false
         default: ""
       strict:
@@ -69,6 +69,7 @@ jobs:
                 && 'smoke,text,audio,scenarios,browser')
             || 'text,scenarios' }}
       APP_LOCAL_DEV: "true"
+      LIVE_DIAGNOSTICS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.suites == 'identity-probe' && 'true' || 'false' }}
       STATE_BACKEND: memory
       FHIR_BACKEND: local
       TEST_SMS_ENABLED: "false"
@@ -187,7 +188,7 @@ jobs:
           for i in $(seq 1 30); do curl -sf localhost:8000/api/health > /dev/null && break; sleep 1; done
           curl -sf localhost:8000/api/health
 
-      - name: Targeted identity and confirmation probe
+      - name: Targeted identity diagnostics (typed and synthetic voice)
         if: ${{ !cancelled() && steps.server.outcome == 'success' && env.SUITES == 'identity-probe' }}
         run: python eval/identity_probe.py
 
