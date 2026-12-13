@@ -43,16 +43,89 @@ def identity_conflict(beneficiary: dict, query: str, observed: str) -> bool:
     return any(number != expected for number in query_numbers + spoken_cards)
 
 
+def permission_key(text: str) -> str:
+    """Exact command comparison, preserving Indic vowel/negation marks."""
+    value = unicodedata.normalize("NFKC", str(text)).casefold()
+    if any(ch in value for ch in ("?", "？", "؟")):
+        return ""
+    # Punctuation separates words, not letters or combining marks.
+    return " ".join("".join(
+        ch if unicodedata.category(ch)[0] in {"L", "M", "N"} else " "
+        for ch in value
+    ).split())
+
+
 def spoken_confirmation(text: str) -> bool:
-    # Deliberately require an explicit save command, not isolated yes/okay/haan.
-    q = normalize(text)
-    return q in {
-        "confirm save", "yes save", "yes save it", "haan save karo", "han save karo",
-        "haan sahi hai save karo", "haan sab sahi hai save karo", "theek hai save karo", "haan theek hai save karo",
-        normalize("हाँ सेव करो"), normalize("हां सेव करो"), normalize("हाँ सही है सेव करो"),
-        "aamaa save pannunga", "aama save pannunga", "aamaa sari save pannunga",
-        "sari save pannunga", normalize("ஆமாம் சேவ் பண்ணுங்க"), normalize("சரி சேவ் பண்ணுங்க"),
+    # Exact explicit commands only; no substring or fuzzy matching.
+    return permission_key(text) in {
+        permission_key(command) for command in (
+            "confirm save", "yes save", "yes save it", "haan save karo", "han save karo",
+            "haan sahi hai save karo", "haan sab sahi hai save karo", "theek hai save karo",
+            "haan theek hai save karo", "haan thik hai save karo", "han sahi hai save karo",
+            "हाँ सेव करो", "हां सेव करो", "हाँ सही है सेव करो", "हां सही है सेव करो",
+            "हाँ ठीक है सेव करो", "हां ठीक है सेव करो",
+            "हाँ सेव कर दो", "हाँ सही है सेव कर दो",
+            "aamaa save pannunga", "aama save pannunga", "aamaa sari save pannunga",
+            "aama sari save pannunga", "sari save pannunga",
+            "ஆமாம் சேவ் பண்ணுங்க", "சரி சேவ் பண்ணுங்க", "ஆமாம் சரி சேவ் பண்ணுங்க",
+        )
     }
+
+
+def explicit_negative_screening(text: str, visit_type: str) -> bool:
+    """Conservative whole-utterance allowlist; ambiguity requires a fresh answer.
+
+    Use Unicode normalization without stripping Indic combining marks. Do not
+    match substrings, generic yes/no, or "no other signs" after a positive sign.
+    """
+    def key(value: str) -> str:
+        value = unicodedata.normalize("NFKC", value).casefold()
+        return " ".join(value.strip().rstrip(".!।").split())
+
+    phrases = {
+        "no danger signs", "no danger signs present", "there are no danger signs",
+        "koi danger sign nahi", "koi danger signs nahi", "koi danger sign nahi hai",
+        "koi danger signs nahi hain", "koi bhi danger sign nahi hai",
+        "कोई डेंजर साइन नहीं है", "कोई डेंजर साइन नहीं", "कोई खतरे के लक्षण नहीं हैं",
+        "कोई डेंजर साइन्स नहीं हैं", "कोई डेंजर साइन नहीं हैं",
+    }
+    if visit_type == "hbnc":
+        phrases.update({"no newborn danger signs", "baby has no danger signs",
+                        "danger signs edhuvum illa", "danger signs ethuvum illai",
+                        "ஆபத்து அறிகுறிகள் எதுவும் இல்லை"})
+    normalized = key(text)
+    if visit_type == "hbnc":
+        # "vera" (other) is ambiguous alone. Recognize it only following a
+        # tightly scoped, affirmative feeding/measurement report.
+        newborn_report = (
+            r"baby(?:-ku| ku) (?:ezhu|\d+) naal aachu[,.;]?\s*"
+            r"weight \d+(?:\.\d+)? grams?[,.;]?\s*"
+            r"temperature \d+(?:\.\d+)?[,.;]?\s*"
+            r"breastfeeding nalla irukku[.!।]\s*"
+            r"vera danger signs? illa(?:i)?"
+        )
+        if re.fullmatch(newborn_report, normalized):
+            return True
+    if normalized in phrases:
+        return True
+    # Accept a final explicit negative sentence only after a restricted
+    # measurement-only prefix; never match a negative substring in symptoms.
+    parts = re.split(r"[.!।]\s+", normalized)
+    if len(parts) < 2 or parts[-1] not in phrases:
+        return False
+    prefix = " ".join(parts[:-1])
+    if "?" in prefix:
+        return False
+    allowed = set("""bp hb weight wazan vajan kilo kg grams g by mmhg
+        mahina hafte hafta chautha paanchwa saatwa saatva chal raha hai
+        gyaarah gyarah point paanch chhe aath chauntees saath saat
+        chhappan ifa goli di tablets pregnancy weeks age days temperature
+        baby ku naal aachu ezhu breastfeeding nalla irukku
+        बीपी एचबी वजन वज़न किलो महीना चौथा पांचवा पाँचवाँ सातवां सातवाँ
+        चल रहा है हफ्ते सप्ताह आयरन गोली दी तापमान""".split())
+    # Preserve Indic combining marks when checking the vocabulary.
+    words = re.findall(r"[\w\u0900-\u097f]+", prefix)
+    return bool(words) and all(w.isdecimal() or w in allowed for w in words)
 
 
 def transport_confirmation(text: str) -> bool:

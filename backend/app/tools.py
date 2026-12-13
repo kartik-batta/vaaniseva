@@ -17,7 +17,7 @@ from google.genai import types
 from . import fhir, rules
 from .actions import facility_availability
 from .store import Store
-from .confirmation import Confirmation, identity_matches, identity_conflict, spoken_confirmation, valid_field, transport_confirmation
+from .confirmation import Confirmation, identity_matches, identity_conflict, spoken_confirmation, valid_field, transport_confirmation, explicit_negative_screening
 
 MATERNAL_SIGNS = sorted(rules.MATERNAL_DANGER_SIGNS)
 NEWBORN_SIGNS = sorted(rules.NEWBORN_DANGER_SIGNS)
@@ -130,6 +130,7 @@ class ToolRouter:
         self.tap_confirmed_by: str | None = None
         self.confirmation = Confirmation()
         self.identity_verified = False
+        self.identity_source: str | None = None
         self.identity_turn = ""
         self.identity_input_complete = False
         self.identity_overflow = False
@@ -143,6 +144,7 @@ class ToolRouter:
     def durable_state(self):
         return {"asha_id": self.asha_id, "beneficiary_id": (self.beneficiary or {}).get("id"),
                 "visit_type": self.visit_type, "draft": self.draft, "identity_verified": self.identity_verified,
+                "identity_source": self.identity_source,
                 "revision_number": self.confirmation.revision_number, "saved": self.saved_visit is not None,
                 "alerted_emergency": self.alerted_emergency, "cost_rs": self.cost_rs,
                 "transport_results": self.transport_results, "transport_receipts": self.transport_receipts,
@@ -154,6 +156,7 @@ class ToolRouter:
         self.visit_type = state["visit_type"]
         self.draft = state["draft"]
         self.identity_verified = state["identity_verified"]
+        self.identity_source = state.get("identity_source") if self.identity_verified else None
         self.saved_visit = next((v for v in self.store.visits if v["id"] == self.visit_id), None)
         if bool(self.saved_visit) != state["saved"]:
             raise ValueError("Inconsistent committed visit snapshot")
@@ -258,6 +261,53 @@ class ToolRouter:
             with self.store.atomic():
                 return await self._call_locked(name, args)
 
+    async def call_live(self, name: str, args: dict[str, Any] | None) -> dict[str, Any]:
+        """Model-originated live calls have additional evidence requirements.
+
+        Explicit form edits and deterministic simulation use their own entry
+        points. Model arguments cannot select or bypass this guard.
+        """
+        async with self.call_lock:
+            with self.store.atomic():
+                fields = dict(args or {})
+                withheld = []
+                if name == "update_visit" and self.identity_verified:
+                    key = "danger_signs" if self.visit_type == "anc" else "newborn_danger_signs"
+                    negative_evidence = (
+                        self.identity_input_complete and not self.identity_overflow
+                        and explicit_negative_screening(self.identity_turn, self.visit_type)
+                        and not self.draft.get(key)
+                    )
+                    # Complete an unknown screen from a final explicit report
+                    # even if the model omitted the array. Never clear signs.
+                    if (key not in fields and self.draft.get(key) is None
+                            and negative_evidence
+                            and not ({"danger_signs", "newborn_danger_signs"} & fields.keys())
+                            and fields.get("breastfeeding_ok") is not False):
+                        fields[key] = []
+                    if fields.get(key) == [] and not (
+                        self.identity_input_complete and not self.identity_overflow
+                        and explicit_negative_screening(self.identity_turn, self.visit_type)
+                        and not self.draft.get(key)
+                    ):
+                        fields.pop(key)
+                        withheld.append(key)
+                        # Preserve previously reported positive signs and never
+                        # treat an unsupported negative as new screening evidence.
+                        self.invalidate_readback()
+                result = await self._call_locked(name, fields)
+                if withheld:
+                    result["withheld_fields"] = withheld
+                    result["next_step"] = (
+                        "Negative danger-sign screening was not established by the final user transcript. "
+                        "Ask for an explicit report (for example, 'no danger signs' or "
+                        "'koi danger sign nahi hai') or record the signs reported. "
+                        "Do not claim screening is negative or begin readback on this basis. "
+                        + result.get("next_step", "")
+                    )
+                    self.store.log("live_screening_withheld", visit_id=self.visit_id, fields=withheld)
+                return result
+
     async def _call_locked(self, name: str, args: dict[str, Any] | None) -> dict[str, Any]:
         args = dict(args or {})
         key = hashlib.sha1(f"{self.revision_token()}:{name}:{json.dumps(args, sort_keys=True, default=str)}".encode()).hexdigest()
@@ -311,6 +361,7 @@ class ToolRouter:
             if self.beneficiary and self.identity_verified else None,
             "draft": dict(self.draft),
             "identity_verified": self.identity_verified,
+            "identity_source": self.identity_source if self.identity_verified else None,
             "draft_revision": self.revision_token(),
             "confirmation_state": "committed" if self.saved_visit else self.confirmation.phase,
             "saved": self.saved_visit is not None,
@@ -322,6 +373,37 @@ class ToolRouter:
         }
 
     # ------------------------------------------------------------------ tools
+    async def review_identity(self, text: str, revision: str) -> dict[str, Any]:
+        """Explicit ASHA-reviewed text, never callable as a model tool.
+
+        The user must verify both identifiers against the card. An incomplete
+        provider transcript may be copied into the form but cannot authorize
+        anything until the user submits the reviewed text.
+        """
+        async with self.call_lock:
+            with self.store.atomic():
+                if self.saved_visit or revision != self.revision_token():
+                    return {"ok": False, "error": "Visit changed or is saved. Review the current record."}
+                if self.identity_verified:
+                    return {"ok": False, "error": "Identity already verified. Start a new visit to change patient."}
+                if not isinstance(text, str) or not 1 <= len(text.strip()) <= 400:
+                    return {"ok": False, "error": "Enter both the name and MCP card number."}
+                matched = identity_matches(self.store.beneficiaries.values(), text, require_both=True)
+                if len(matched) != 1 or identity_conflict(matched[0], text, text):
+                    return {"ok": False, "error": "Name and MCP must uniquely match the same beneficiary. Check the card."}
+                # Use the user's explicit reviewed text, not model arguments.
+                self.invalidate_input()
+                self.on_user_text(text, final=True)
+                result = await self._t_get_beneficiary_history(text)
+                self.invalidate_input()  # does not carry forward save/transport consent
+                if result.get("identity_verified") is True:
+                    self.identity_source = "user_review"
+                    self.store.log("identity_reviewed", visit_id=self.visit_id,
+                                   beneficiary_id=matched[0]["id"], by=self.asha_id,
+                                   revision=self.revision_token(), source="user_review")
+                    return {"ok": True, "identity_verified": True, "source": "user_review"}
+                return {"ok": False, "error": "Identity not verified. Check both identifiers."}
+
     async def _t_get_beneficiary_history(self, query: str) -> dict[str, Any]:
         if self.saved_visit:
             return {"ok": False, "error": "Saved visit is locked. Start a new visit."}
@@ -332,6 +414,7 @@ class ToolRouter:
                 or (observed and any(b["id"] != candidates[0]["id"] for b in observed))):
             self.beneficiary = None
             self.identity_verified = False
+            self.identity_source = None
             self.draft = {}
             self.alerted_emergency = False
             self.transport_results = {}
@@ -343,6 +426,7 @@ class ToolRouter:
         if old_id != b["id"]:
             self.draft = {"beneficiary_id": b["id"]}
             self.identity_verified = False
+            self.identity_source = None
             self.alerted_emergency = False
             self.recent_calls.clear()
             self.transport_results = dict(self.transport_receipts.get(b["id"], {}))
@@ -354,6 +438,7 @@ class ToolRouter:
                 and len(verified) == 1 and verified[0]["id"] == b["id"]):
             if not self.identity_verified:
                 self.changed_revision()
+                self.identity_source = "completed_input"
             self.identity_verified = True
         self.beneficiary = b
         self.draft["beneficiary_id"] = b["id"]
@@ -420,6 +505,8 @@ class ToolRouter:
         self.store.publish("draft", {"visit": st})
         guidance = ("Call begin_readback and speak its exact text; ask for explicit save permission." if st["complete"]
                     else f"Ask only for: {', '.join(st['missing_fields'] + st['issues'])}.")
+        if any(issue.startswith("weight_kg=") for issue in st["issues"]):
+            guidance = ("Repeat the maternal weight in digits; do not infer 60 from 7 or change it without a new report. " + guidance)
         if st["risk_level"] == "emergency":
             guidance = ("EMERGENCY signs present. The ANM has been alerted. Tell the ASHA calmly to arrange urgent "
                         "care now. If the ASHA wants the simulated 102 workflow, ask her to say 'confirm 102 transport'. "
@@ -450,6 +537,7 @@ class ToolRouter:
                  "asha_id": self.asha_id, "cost_rs": round(self.cost_rs, 2), "actions": [],
                  "confirmed_via": "screen tap (offline note)" if confirmed_by_tap else "voice",
                  "confirmed_revision": confirmed_revision,
+                 "identity_source": self.identity_source,
                  "ruleset_version": rules.RULESET_VERSION,
                  "ruleset_review_status": rules.RULESET_REVIEW_STATUS,
                  "screening_status": st["screening_status"], "unassessed_fields": st["unassessed_fields"]}
@@ -486,6 +574,10 @@ class ToolRouter:
         return "; ".join(f["message"] for f in flags if f["severity"] in {"high", "emergency"})
 
     async def _t_book_referral(self, facility: str, urgency: str, reason: str) -> dict[str, Any]:
+        # Closed aliases for equivalent tool values; no inferred urgency.
+        if isinstance(urgency, str):
+            urgency = {"within 24h": "within_24h", "within 24 h": "within_24h",
+                       "within 24 hours": "within_24h"}.get(urgency.strip().casefold(), urgency)
         if (err := self._require_saved()):
             return err
         risk = self.saved_visit["risk_level"]

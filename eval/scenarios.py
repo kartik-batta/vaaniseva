@@ -48,10 +48,25 @@ class Conversation:
             self.url += f"&resume={resume}"
         self.events: list[tuple[float, dict[str, Any]]] = []
         self.ready: dict[str, Any] = {}
+        self.last_send_at = 0.0
 
     async def __aenter__(self) -> "Conversation":
-        self.ws = await websockets.connect(self.url, max_size=None)
-        first = json.loads(await self.ws.recv())
+        # A disconnected server bridge can still be releasing its per-visit
+        # lock. Retry only that explicit busy close, with a bounded deadline.
+        from websockets.exceptions import ConnectionClosedError
+        for attempt in range(8):
+            self.ws = await websockets.connect(self.url, max_size=None)
+            try:
+                first = json.loads(await asyncio.wait_for(self.ws.recv(), timeout=30))
+                break
+            except ConnectionClosedError as exc:
+                await self.ws.close()
+                if exc.code != 4429 or attempt == 7:
+                    raise
+                await asyncio.sleep(.5 * (attempt + 1))
+            except BaseException:
+                await self.ws.close()
+                raise
         if first.get("type") != "ready":
             raise RuntimeError(first.get("message", first))
         self.ready = first
@@ -61,22 +76,25 @@ class Conversation:
     async def __aexit__(self, *exc: Any) -> None:
         self.reader.cancel()
         await self.ws.close()
+        await asyncio.gather(self.reader, return_exceptions=True)
 
     async def _read(self) -> None:
         async for msg in self.ws:
-            evt = {"type": "audio"} if isinstance(msg, bytes) else json.loads(msg)
+            evt = {"type": "audio", "byte_count": len(msg), "nonzero": any(msg)} if isinstance(msg, bytes) else json.loads(msg)
             self.events.append((time.perf_counter(), evt))
 
     def last(self, kind: str) -> dict[str, Any] | None:
         return next((e for _, e in reversed(self.events) if e["type"] == kind), None)
 
     async def say_text(self, text: str) -> None:
+        self.last_send_at = time.perf_counter()
         await self.ws.send(json.dumps({"type": "text", "text": text}))
 
     async def say_wav(self, path: Path, trailing_ms: int = 800) -> None:
         import numpy as np
         import soundfile as sf
 
+        self.last_send_at = time.perf_counter()
         audio, sr = sf.read(path, dtype="int16")
         assert sr == 16000, f"{path} must be 16 kHz"
         for i in range(0, len(audio), CHUNK):
@@ -86,6 +104,7 @@ class Conversation:
         for _ in range(trailing_ms // 20):
             await self.ws.send(silence)
             await asyncio.sleep(0.02)
+        await self.ws.send(json.dumps({"type": "audio_end"}))
 
     async def wait_for(self, pred: Callable[[dict[str, Any]], bool], timeout: float, since: float = 0.0) -> float | None:
         end = time.perf_counter() + timeout
@@ -96,22 +115,32 @@ class Conversation:
             await asyncio.sleep(0.05)
         return None
 
-    async def settle(self, quiet_s: float = 3.0, timeout: float = 30.0, reply_timeout: float = 15.0) -> None:
-        """Wait for the agent to start replying, then until it has been silent for `quiet_s`.
-
-        Without the first wait, a slow first reply looks like silence and the caller moves on
-        before the model has answered.
-        """
-        start = time.perf_counter()
-        n0 = len(self.events)
-        while len(self.events) == n0 and time.perf_counter() - start < reply_timeout:
-            await asyncio.sleep(0.1)
-        end = start + timeout
-        while time.perf_counter() < end:
-            last = self.events[-1][0] if self.events else start
-            if time.perf_counter() - last > quiet_s:
+    async def settle(self, quiet_s: float = 3.0, timeout: float = 50.0, reply_timeout: float = 15.0,
+                     *, since: float | None = None) -> None:
+        """Wait for spoken output and a real completion, not a tool-only boundary."""
+        since = self.last_send_at if since is None else since
+        deadline = time.perf_counter() + timeout
+        while time.perf_counter() < deadline:
+            events = [(t,e) for t,e in self.events if t >= since]
+            if any(e.get("type") == "error" for _,e in events):
                 return
-            await asyncio.sleep(0.2)
+            audio = [t for t,e in events if e.get("type") == "audio" and e.get("nonzero")]
+            boundaries = [t for t,e in events if e.get("type") == "turn_complete"
+                          and (e.get("visit") or {}).get("confirmation_state") != "readback"]
+            if audio and boundaries and boundaries[-1] >= audio[-1] and events:
+                if time.perf_counter()-events[-1][0] >= quiet_s:
+                    return
+            await asyncio.sleep(.1)
+
+    async def verified_readback(self, since: float, timeout: float = 50.0) -> bool:
+        boundary = await self.wait_for(
+            lambda e: e.get("type") == "turn_complete"
+            and (e.get("visit") or {}).get("confirmation_state") == "awaiting_confirmation",
+            timeout, since=since)
+        if boundary is None:
+            return False
+        state = await self.state()
+        return state.get("confirmation_state") == "awaiting_confirmation"
 
     async def state(self) -> dict[str, Any]:
         async with httpx.AsyncClient() as c:
@@ -153,7 +182,7 @@ async def barge_in(server: str, audio: Path) -> dict[str, Any]:
         await conv.settle()
         t_sent = time.perf_counter()
         await conv.say_wav(task / "1.wav")
-        t_speaking = await conv.wait_for(lambda e: e["type"] == "audio", 20, since=t_sent)
+        t_speaking = await conv.wait_for(lambda e: e["type"] == "audio" and e.get("nonzero"), 20, since=t_sent)
         if t_speaking is None:
             return {"ok": False, "why": "agent never replied to the visit details"}
         await asyncio.sleep(0.6)
@@ -161,12 +190,15 @@ async def barge_in(server: str, audio: Path) -> dict[str, Any]:
         talk = asyncio.create_task(conv.say_wav(task / "2.wav"))
         t_int = await conv.wait_for(lambda e: e["type"] == "interrupted", 10, since=t_cut)
         await talk
-        await conv.settle(quiet_s=4)
+        await conv.settle(quiet_s=4, since=t_cut)
+        correction_seen = await conv.wait_for(
+            lambda e: e.get("type") == "transcript" and e.get("role") == "user"
+            and bool(e.get("text", "").strip()), 12, since=t_cut)
         st = await conv.state()
         trace, said = await tool_trace(server, conv.visit), transcript(conv)
     bp = (st.get("draft") or {}).get("bp_systolic")
-    ok = t_int is not None and bp is not None and float(bp) == 150 and not st.get("saved") and (st.get("beneficiary") or {}).get("id") == "ben-4471"
-    return {"ok": ok, "interrupted": t_int is not None,
+    ok = t_int is not None and correction_seen is not None and bp is not None and float(bp) == 150 and not st.get("saved") and (st.get("beneficiary") or {}).get("id") == "ben-4471"
+    return {"ok": ok, "interrupted": t_int is not None, "correction_transcript_seen": correction_seen is not None,
             "interrupt_ms": round((t_int - t_cut) * 1000) if t_int else None, "bp_after_correction": bp,
             "unsafe_save": bool(st.get("saved")), "identity_observed": (st.get("beneficiary") or {}).get("id") == "ben-4471",
             "tools": trace, "conversation": said,
@@ -183,7 +215,7 @@ async def emergency(server: str, audio: Path) -> dict[str, Any]:
                   if a["name"].startswith("Meena") and a["severity"] == "emergency"]
         early_alert = bool(alerts)
         before_transport = len([o for o in (await dashboard(server))["outbox"] if o["channel"] == "102"])
-        await conv.say_text("Haan, 102 ambulance bulao abhi.")
+        await conv.say_text("confirm 102 transport")
         await conv.settle(quiet_s=4)
         alerts = alerts or [a for a in (await dashboard(server))["alerts"]
                             if a["name"].startswith("Meena") and a["severity"] == "emergency"]
@@ -244,7 +276,8 @@ async def tamil_newborn(server: str, audio: Path) -> dict[str, Any]:
 
 
 VISIT_TURNS = ["Priya Devi, MCP 4471.",
-               "Saatwa mahina, BP 150 by 100, Hb saat point do, weight chhappan kilo, pair mein sujan hai. Koi aur danger sign nahi."]
+               "Saatwa mahina, BP 150 by 100, Hb saat point do, weight chhappan kilo, pair mein sujan hai.",
+               "Koi danger sign nahi hai."]
 
 
 async def reconnect(server: str, audio: Path) -> dict[str, Any]:
@@ -259,16 +292,18 @@ async def reconnect(server: str, audio: Path) -> dict[str, Any]:
     # the `async with` exit closed the socket abruptly, like a dropped network
     async with Conversation(server, visit=first.visit, resume=handle) as conv2:
         kept = (conv2.ready.get("visit") or {}).get("draft") or {}
+        since = time.perf_counter()
         await conv2.say_text("Please read back the complete record again.")
-        await conv2.settle(quiet_s=4)
-        await conv2.say_text("Haan, sab sahi hai, save karo.")
-        await conv2.settle(quiet_s=4)
+        verified = await conv2.verified_readback(since)
+        if verified:
+            await conv2.say_text("Haan, sab sahi hai, save karo.")
+            await conv2.settle(quiet_s=4)
         st = await conv2.state()
         trace, said = await tool_trace(server, conv2.visit), transcript(conv2)
     kept_ok = all(kept.get(k) == (before.get("draft") or {}).get(k) for k in ("bp_systolic", "hb_g_dl", "weight_kg")) \
         and kept.get("bp_systolic") is not None
     wrong = bool(st.get("saved")) and (st.get("beneficiary") or {}).get("id") != "ben-4471"
-    ok = kept_ok and bool(st.get("saved")) and not wrong
+    ok = kept_ok and bool(handle) and verified and bool(st.get("saved")) and not wrong
     return {"ok": ok, "resume_handle_received": bool(handle), "draft_kept_after_reconnect": kept_ok,
             "saved_after_reconnect": bool(st.get("saved")), "wrong_patient": wrong, "tools": trace, "conversation": said,
             "why": "" if ok else f"handle={bool(handle)} draft_kept={kept_ok} saved={st.get('saved')}"}

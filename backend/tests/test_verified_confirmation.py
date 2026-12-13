@@ -171,3 +171,39 @@ async def test_long_identity_transcript_fails_closed(router):
     router.on_user_text("Meena Kumari MCP 5102 " + "x" * 1600 + " Priya Devi MCP 4471")
     result = await router.call("get_beneficiary_history", {"query": "Priya Devi MCP 4471"})
     assert result["ok"] and not result["identity_verified"]
+
+
+@pytest.mark.parametrize("said", [
+    "Haan, thik hai, save karo.", "हां सही है सेव करो।", "हाँ ठीक है सेव करो।",
+    "Aama, sari, save pannunga.", "ஆமாம் சரி சேவ் பண்ணுங்க",
+])
+async def test_explicit_command_variants(router, said):
+    await fill(router)
+    await complete_readback(router)
+    router.on_user_text(said)
+    assert (await save(router))["ok"]
+
+
+@pytest.mark.parametrize("said", [
+    "Aamaa sari save panniyume", "confirm save?", "हाँ सेव करो नहीं",
+    "aamaa sari save pannunga vendam", "yes save it but wait", "हाँ सही है सेफ करो",
+])
+async def test_ambiguous_commands_still_refused(router, said):
+    await fill(router)
+    await complete_readback(router)
+    router.on_user_text(said)
+    assert not (await save(router))["ok"]
+    assert not router.store.visits
+
+
+async def test_referral_urgency_alias_after_verified_save(router):
+    await fill(router)
+    await complete_readback(router)
+    router.on_user_text("confirm save")
+    assert (await save(router))["ok"]
+    result = await router.call("book_referral", {
+        "facility": "CHC", "urgency": "within 24h", "reason": "high risk"})
+    assert result["ok"] and result["urgency"] == "within_24h"
+    same = await router.call("book_referral", {
+        "facility": "CHC", "urgency": "within_24h", "reason": "high risk"})
+    assert same["ok"] and same["deduplicated"]

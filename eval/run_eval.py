@@ -46,6 +46,8 @@ async def wait_turn(ws, timeout: float = 20.0, boundary: dict | None = None) -> 
     t0 = time.perf_counter()
     deadline = t0 + timeout
     first_at = None
+    saw_audio = False
+    last_phase = None
     while True:
         try:
             remaining = deadline - time.perf_counter()
@@ -53,18 +55,27 @@ async def wait_turn(ws, timeout: float = 20.0, boundary: dict | None = None) -> 
                 raise asyncio.TimeoutError
             msg = await asyncio.wait_for(ws.recv(), timeout=remaining)
         except asyncio.TimeoutError:
-            return {"timeout": True, "first_audio_ms": None, "completed": False}
+            return {"timeout": True, "first_audio_ms": None, "completed": False, "phase": last_phase}
         if isinstance(msg, bytes):
+            if not any(msg):
+                continue
+            saw_audio = True
             if first_audio is None:
                 first_at = time.perf_counter()
                 first_audio = round((first_at - t0) * 1000)
             continue
         evt = json.loads(msg)
         if evt["type"] == "turn_complete":
+            phase = (evt.get("visit") or {}).get("confirmation_state")
+            last_phase = phase
+            if not saw_audio or phase == "readback":
+                continue
             if boundary is not None:
                 sent = boundary.get("sent")
                 first_audio = round((first_at - sent) * 1000) if sent is not None and first_at is not None and first_at >= sent else None
-            return {"timeout": False, "first_audio_ms": first_audio, "completed": True}
+            return {"timeout": False, "first_audio_ms": first_audio, "completed": True, "phase": phase,
+                    "early_audio": bool(boundary is not None and first_at is not None and
+                                        (boundary.get("sent") is None or first_at < boundary["sent"]))}
         if evt["type"] == "error":
             raise RuntimeError(evt["message"])
 
@@ -77,14 +88,17 @@ async def stream_wav(ws, path: Path, boundary: dict | None = None) -> None:
     assert sr == 16000
     chunk = 320  # 20 ms
     for i in range(0, len(audio), chunk):
-        await ws.send(audio[i:i + chunk].tobytes())
+        # Timestamp immediately before submitting the last frame to avoid
+        # misclassifying a response that arrives during the send await.
         if boundary is not None and i + chunk >= len(audio):
             boundary["sent"] = time.perf_counter()
+        await ws.send(audio[i:i + chunk].tobytes())
         await asyncio.sleep(0.02)
     silence = np.zeros(chunk, dtype="int16").tobytes()
     for _ in range(40):  # 800 ms trailing silence so server VAD ends the turn
         await ws.send(silence)
         await asyncio.sleep(0.02)
+    await ws.send(json.dumps({"type": "audio_end"}))
 
 
 async def run_task(server: str, task: dict, mode: str, snr: str | None, audio_dir: Path = HERE / "audio", visit: str | None = None) -> dict:
@@ -97,25 +111,51 @@ async def run_task(server: str, task: dict, mode: str, snr: str | None, audio_di
         if ready["type"] != "ready":
             raise RuntimeError(ready)
         for i, text in enumerate(task["turns"]):
+            # Never submit a scripted save without a verified read-back.
+            # Missing read-back fails the original case; no synthetic retry.
+            from app.confirmation import spoken_confirmation
+            if spoken_confirmation(text):
+                until = time.perf_counter() + 45
+                async with httpx.AsyncClient() as client:
+                    while True:
+                        response = await client.get(f"{server}/api/visits/{visit}")
+                        response.raise_for_status()
+                        state = response.json()
+                        if state.get("confirmation_state") == "awaiting_confirmation":
+                            break
+                        if state.get("confirmation_state") != "readback" or time.perf_counter() >= until:
+                            return await snapshot(server, task, visit, timings)
+                        try:
+                            await asyncio.wait_for(ws.recv(), timeout=.5)
+                        except asyncio.TimeoutError:
+                            pass
             boundary = {}
             reader = asyncio.create_task(wait_turn(ws, timeout=90, boundary=boundary))
             try:
                 if mode == "text":
-                    await ws.send(json.dumps({"type": "text", "text": text}))
                     boundary["sent"] = time.perf_counter()
+                    await ws.send(json.dumps({"type": "text", "text": text}))
                 else:
                     suffix = f"_snr{snr}" if snr else ""
                     await stream_wav(ws, audio_dir / task["id"] / f"{i}{suffix}.wav", boundary)
                 timings.append(await reader)
+                if not timings[-1]["completed"]:
+                    return await snapshot(server, task, visit, timings)
             finally:
                 if not reader.done():
                     reader.cancel()
                 await asyncio.gather(reader, return_exceptions=True)
-            # Drain follow-ups separately; never count them as user-turn latency.
-            while True:
-                follow = await wait_turn(ws, timeout=2.5)
-                if follow["timeout"]:
+            # Drain late events separately, with a bounded quiet period.
+            deadline = time.perf_counter() + 8
+            while time.perf_counter() < deadline:
+                try:
+                    msg = await asyncio.wait_for(ws.recv(), timeout=max(.001,min(2.5, deadline-time.perf_counter())))
+                except asyncio.TimeoutError:
                     break
+                if not isinstance(msg, bytes):
+                    evt = json.loads(msg)
+                    if evt.get("type") == "error":
+                        raise RuntimeError(evt["message"])
     return await snapshot(server, task, visit, timings)
 
 
@@ -159,13 +199,37 @@ def check_fhir(bundle: dict | None, state: dict) -> list[str]:
         if r.get("subject", {}).get("reference") != f"Patient/{ben}":
             why.append(f"{r['resourceType']} not linked to Patient/{ben}")
             break
-    codes = {c.get("code") for r in resources for c in r.get("code", {}).get("coding", [])}
     draft = state.get("draft") or {}
-    if draft.get("bp_systolic") is not None and "85354-9" not in codes:
-        why.append("blood pressure Observation (LOINC 85354-9) missing")
+    observations = [r for r in resources if r["resourceType"] == "Observation"]
+
+    def has_code(resource, code):
+        return any(c.get("system") == "http://loinc.org" and c.get("code") == code
+                   for c in resource.get("code", {}).get("coding", []))
+
+    def check_quantity(slot, matches, unit):
+        if draft.get(slot) is None:
+            return
+        if len(matches) != 1:
+            why.append(f"{slot} expected exactly one FHIR observation/component")
+            return
+        q = matches[0].get("valueQuantity", {})
+        value = q.get("value")
+        if (type(value) not in (int, float) or not math.isfinite(value)
+                or abs(value - draft[slot]) > 0.05
+                or q.get("code") != unit or q.get("system") != "http://unitsofmeasure.org"):
+            why.append(f"{slot} persisted FHIR value/unit mismatch")
+
+    if draft.get("bp_systolic") is not None:
+        panels = [r for r in observations if has_code(r, "85354-9")]
+        if len(panels) != 1:
+            why.append("expected exactly one blood pressure FHIR panel")
+        components = [c for r in panels for c in r.get("component", [])]
+        check_quantity("bp_systolic", [c for c in components if has_code(c, "8480-6")], "mm[Hg]")
+        check_quantity("bp_diastolic", [c for c in components if has_code(c, "8462-4")], "mm[Hg]")
+    from app.fhir import LOINC_CODES
     for slot, code in FHIR_CODES.items():
-        if draft.get(slot) is not None and code not in codes:
-            why.append(f"{slot} Observation (LOINC {code}) missing")
+        if draft.get(slot) is not None:
+            check_quantity(slot, [r for r in observations if has_code(r, code)], LOINC_CODES[slot][2])
     if kinds.count("Condition") != len(state.get("risk_flags") or []):
         why.append(f"{kinds.count('Condition')} Conditions for {len(state.get('risk_flags') or [])} risk flags")
     return why
@@ -305,7 +369,7 @@ async def main() -> None:
                     response.raise_for_status()
                 out = await run_task(a.server, t, a.mode, a.snr, Path(a.audio_dir), visit)
                 ok, why = grade(t, out)
-                ttfa = [x["first_audio_ms"] for x in out["timings"] if x.get("first_audio_ms") is not None]
+                ttfa = [x["first_audio_ms"] for x in out["timings"] if x.get("completed") and not x.get("early_audio") and x.get("first_audio_ms") is not None]
                 if len(ttfa) != len(t["turns"]):
                     ok = False
                     why.append("missing completed user-turn audio timing")

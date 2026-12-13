@@ -698,6 +698,8 @@ async def live(ws: WebSocket, visit: str, asha: str = "asha-demo-01", resume: st
         s = replace(settings, language_code=lang) if lang in LIVE_LANGUAGES else settings
         bridge = LiveBridge(ws, router, workspace.store, s)
         bridge.expose_resume = local
+        if not local:
+            bridge.diagnostics = None
         duration = min(900, max(0.01, session.expires - time.monotonic())) if session else 900
         try:
             await asyncio.wait_for(bridge.run(resume_handle=resume), timeout=duration)

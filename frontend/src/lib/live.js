@@ -172,6 +172,12 @@ export class LiveSession {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(obj))
   }
 
+  reviewIdentity(text, revision) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || getWorkspace() !== this.workspace) return false
+    this.send({type:'review_identity',text,revision})
+    return true
+  }
+
   sendText(text) {
     this.lastVoiceAt = performance.now()
     this.vadEndAt = null
