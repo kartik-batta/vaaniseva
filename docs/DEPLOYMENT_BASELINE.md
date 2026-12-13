@@ -25,7 +25,7 @@ In both revision descriptions the configured digest and status imageDigest match
 
 The RC build hint matches the RC.3 source; it is not independent image-to-source attestation. Reconcile registry/build provenance separately. Current production revision differs from the historical v0.1.0 revision recorded in RELEASE_MANAGEMENT.md; do not assume the same source SHA. Production health omits the build SHA and backend fields. Investigate historical Cloud Build/deploy records before making a production provenance claim. No functional voice or clinical readiness follows from health. Memory state is volatile; local FHIR does not demonstrate durable cloud writes or ABDM conformance. RC.4 deployment [49135816075](https://github.com/kartik-batta/vaaniseva/actions/runs/49135816075) stopped at prepare, and the deploy job was skipped. No RC.4 runtime rollout is evidenced.
 
-## Restricted backup (operator action, not yet performed)
+## Restricted backup (partial local snapshot created; durable backup pending)
 
 Use authorized Cloud Shell. Never upload snapshots to Git, chat, public artifacts or shared storage. The following read-only describe commands plus local file creation capture an allowlist of revision/traffic/configuration fields and environment-variable **names and secret references only**, excluding literal environment values and arbitrary annotations. Review outputs privately for sensitive metadata; use organization-approved encrypted access-controlled storage with retention and recovery access. These are partial configuration snapshots, not full restore manifests or data backups.
 
@@ -76,8 +76,13 @@ gcloud run services update-traffic vaaniseva \
 - [x] Configured and resolved digests matched in operator output.
 - [x] Health responses captured; RC.3 build hint matched.
 - [ ] Independent build provenance (especially production).
-- [ ] Restricted configuration backup and registry retention verification.
+- [x] Operator-reported partial local snapshot and SHA-256 checks (4/4), file mode 0600.
+- [ ] Durable restricted backup, retrieved-copy integrity, remaining configuration and registry retention verification.
 - [ ] Approved isolated rollback rehearsal.
 - [ ] Exact-main functional acceptance and separate clinical/cloud release qualification.
 
 No new deployment, production approval, paid model run or rollback is authorized.
+
+## Snapshot integrity checkpoint (2026-12-13)
+
+Operator screenshot reports all four JSON checksum checks OK; files and checksum manifest mode 0600. Local partial snapshot only. Durable storage, content review, full configuration, registry retention and isolated restore rehearsal remain unverified. Do not commit snapshot contents or location. See [V0.2.0_RELEASE_DECISION.md](V0.2.0_RELEASE_DECISION.md).
