@@ -27,6 +27,7 @@ from .tools import ToolRouter, declarations
 log = logging.getLogger("vaaniseva.live")
 
 INPUT_MIME = "audio/pcm;rate=16000"
+IDENTITY_TRANSCRIPT_WAIT_S = 1.0
 
 
 def build_config(s: Settings, resume_handle: str | None = None, safe: bool = False) -> types.LiveConnectConfig:
@@ -121,6 +122,9 @@ class LiveBridge:
         self.expose_resume = True
         self.send_lock = asyncio.Lock()
         self.typed_turn = False
+        self.event_lock = asyncio.Lock()
+        self.pending_identity = None
+        self.identity_timer = None
 
     async def send_json(self, obj: dict[str, Any]) -> None:
         async with self.send_lock:
@@ -163,6 +167,7 @@ class LiveBridge:
                 if not task.done():
                     task.cancel()
             await asyncio.gather(up, down, return_exceptions=True)
+            self._clear_pending_identity()
             self.router.invalidate_input()
             with contextlib.suppress(Exception):
                 await session_cm.__aexit__(None, None, None)
@@ -188,9 +193,14 @@ class LiveBridge:
                 data = json.loads(msg["text"])
                 kind = data.get("type")
                 if kind == "text":
-                    self.typed_turn = True
-                    self.router.on_user_text(data["text"])
-                    await session.send_realtime_input(text=data["text"])
+                    async with self.event_lock:
+                        # Never concatenate an unfinished voice identifier with a typed retry.
+                        await self._finish_pending_identity(session, allow_lookup=False)
+                        if not self.router.identity_verified:
+                            self.router.invalidate_input()
+                        self.typed_turn = True
+                        self.router.on_user_text(data["text"])
+                        await session.send_realtime_input(text=data["text"])
                 elif kind == "audio_end":
                     await session.send_realtime_input(audio_stream_end=True)
                 elif kind == "ping":
@@ -206,15 +216,47 @@ class LiveBridge:
             async for message in session.receive():
                 await self.handle(message, session)
 
+    def _clear_pending_identity(self):
+        pending = self.pending_identity
+        self.pending_identity = None
+        timer, self.identity_timer = self.identity_timer, None
+        if timer and timer is not asyncio.current_task():
+            timer.cancel()
+        return pending
+
+    async def _finish_pending_identity(self, session, *, allow_lookup):
+        pending = self._clear_pending_identity()
+        if pending is not None:
+            await self._respond_tools(pending, session, refuse_identity=not allow_lookup)
+
+    async def _identity_timeout(self, session):
+        await asyncio.sleep(IDENTITY_TRANSCRIPT_WAIT_S)
+        async with self.event_lock:
+            await self._finish_pending_identity(session, allow_lookup=False)
+
     async def handle(self, m: types.LiveServerMessage, session: Any) -> None:
+        async with self.event_lock:
+            await self._handle(m, session)
+
+    async def _handle(self, m: types.LiveServerMessage, session: Any) -> None:
+        # Canceled calls must not be executed or answered later.
+        if m.tool_call_cancellation and self.pending_identity:
+            ids = set(m.tool_call_cancellation.ids or [])
+            if any(fc.id in ids for fc in self.pending_identity):
+                self._clear_pending_identity()
         sc = m.server_content
         if sc is not None:
+            if sc.interrupted or sc.turn_complete:
+                await self._finish_pending_identity(session, allow_lookup=False)
             if sc.input_transcription:
                 fragment = sc.input_transcription.text or ""
                 if not self.typed_turn:
                     self.router.on_user_text(fragment, final=getattr(sc.input_transcription, "finished", None) is True)
                 if fragment:
                     await self.send_json({"type": "transcript", "role": "user", "text": fragment})
+                if (not sc.interrupted and not sc.turn_complete and self.pending_identity
+                        and self.router.identity_input_complete):
+                    await self._finish_pending_identity(session, allow_lookup=True)
             if sc.output_transcription and sc.output_transcription.text:
                 self.router.on_agent_text(sc.output_transcription.text)
                 await self.send_json({"type": "transcript", "role": "agent", "text": sc.output_transcription.text})
@@ -238,18 +280,16 @@ class LiveBridge:
                 await self.send_json({"type": "turn_complete", "turn": self.turn, "visit": self.router.state()})
 
         if m.tool_call and m.tool_call.function_calls:
-            responses = []
-            for fc in m.tool_call.function_calls:
-                t0 = time.perf_counter()
-                result = await self.router.call(fc.name, fc.args or {})
-                ms = round((time.perf_counter() - t0) * 1000, 1)
-                await self.send_json({"type": "tool", "name": fc.name, "args": fc.args, "result": result,
-                                      "ms": ms, "visit": self.router.state()})
-                extra: dict[str, Any] = {}
-                if self.s.function_behavior == "NON_BLOCKING":
-                    extra["scheduling"] = types.FunctionResponseScheduling.WHEN_IDLE
-                responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result, **extra))
-            await session.send_tool_response(function_responses=responses)
+            calls = m.tool_call.function_calls
+            await self._finish_pending_identity(session, allow_lookup=False)
+            # Only the read-only identity lookup may wait; never defer a save or transport.
+            if (len(calls) == 1 and calls[0].name == "get_beneficiary_history"
+                    and not self.router.identity_input_complete and not self.typed_turn
+                    and not (sc and (sc.interrupted or sc.turn_complete))):
+                self.pending_identity = calls
+                self.identity_timer = asyncio.create_task(self._identity_timeout(session))
+            else:
+                await self._respond_tools(calls, session)
 
         if m.tool_call_cancellation:
             await self.send_json({"type": "tool_cancelled", "ids": m.tool_call_cancellation.ids})
@@ -270,3 +310,27 @@ class LiveBridge:
 
         if m.go_away:
             await self.send_json({"type": "go_away", "time_left": str(m.go_away.time_left)})
+
+    async def _respond_tools(self, calls, session, *, refuse_identity=False):
+        responses = []
+        for fc in calls:
+            t0 = time.perf_counter()
+            if refuse_identity:
+                # No final input evidence before the bounded deadline/boundary.
+                result = {"ok": False, "identity_verified": False,
+                          "error": "Final voice transcript unavailable; type both name and MCP card together or repeat."}
+            else:
+                result = await self.router.call(fc.name, fc.args or {})
+            if fc.name == "get_beneficiary_history" and not result.get("identity_verified"):
+                # Diagnostic flags only; no transcript or identifier in service logs.
+                log.info("identity_not_verified final=%s present=%s overflow=%s deferred_refused=%s",
+                         self.router.identity_input_complete, bool(self.router.identity_turn),
+                         self.router.identity_overflow, refuse_identity)
+            ms = round((time.perf_counter() - t0) * 1000, 1)
+            await self.send_json({"type": "tool", "name": fc.name, "args": fc.args, "result": result,
+                                  "ms": ms, "visit": self.router.state()})
+            extra: dict[str, Any] = {}
+            if self.s.function_behavior == "NON_BLOCKING":
+                extra["scheduling"] = types.FunctionResponseScheduling.WHEN_IDLE
+            responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result, **extra))
+        await session.send_tool_response(function_responses=responses)
