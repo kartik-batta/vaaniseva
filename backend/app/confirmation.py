@@ -75,7 +75,27 @@ def explicit_negative_screening(text: str, visit_type: str) -> bool:
         phrases.update({"no newborn danger signs", "baby has no danger signs",
                         "danger signs edhuvum illa", "danger signs ethuvum illai",
                         "ஆபத்து அறிகுறிகள் எதுவும் இல்லை"})
-    return key(text) in phrases
+    normalized = key(text)
+    if normalized in phrases:
+        return True
+    # Accept a final explicit negative sentence only after a restricted
+    # measurement-only prefix; never match a negative substring in symptoms.
+    parts = re.split(r"[.!।]\s+", normalized)
+    if len(parts) < 2 or parts[-1] not in phrases:
+        return False
+    prefix = " ".join(parts[:-1])
+    if "?" in prefix:
+        return False
+    allowed = set("""bp hb weight wazan vajan kilo kg grams g by mmhg
+        mahina hafte hafta chautha paanchwa saatwa saatva chal raha hai
+        gyaarah gyarah point paanch chhe aath chauntees saath saat
+        chhappan ifa goli di tablets pregnancy weeks age days temperature
+        baby ku naal aachu ezhu breastfeeding nalla irukku
+        बीपी एचबी वजन वज़न किलो महीना चौथा पांचवा पाँचवाँ सातवां सातवाँ
+        चल रहा है हफ्ते सप्ताह आयरन गोली दी तापमान""".split())
+    # Preserve Indic combining marks when checking the vocabulary.
+    words = re.findall(r"[\w\u0900-\u097f]+", prefix)
+    return bool(words) and all(w.isdecimal() or w in allowed for w in words)
 
 
 def transport_confirmation(text: str) -> bool:

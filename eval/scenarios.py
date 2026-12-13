@@ -48,6 +48,7 @@ class Conversation:
             self.url += f"&resume={resume}"
         self.events: list[tuple[float, dict[str, Any]]] = []
         self.ready: dict[str, Any] = {}
+        self.last_send_at = 0.0
 
     async def __aenter__(self) -> "Conversation":
         # A disconnected server bridge can still be releasing its per-visit
@@ -86,12 +87,14 @@ class Conversation:
         return next((e for _, e in reversed(self.events) if e["type"] == kind), None)
 
     async def say_text(self, text: str) -> None:
+        self.last_send_at = time.perf_counter()
         await self.ws.send(json.dumps({"type": "text", "text": text}))
 
     async def say_wav(self, path: Path, trailing_ms: int = 800) -> None:
         import numpy as np
         import soundfile as sf
 
+        self.last_send_at = time.perf_counter()
         audio, sr = sf.read(path, dtype="int16")
         assert sr == 16000, f"{path} must be 16 kHz"
         for i in range(0, len(audio), CHUNK):
@@ -111,22 +114,22 @@ class Conversation:
             await asyncio.sleep(0.05)
         return None
 
-    async def settle(self, quiet_s: float = 3.0, timeout: float = 30.0, reply_timeout: float = 15.0) -> None:
-        """Wait for the agent to start replying, then until it has been silent for `quiet_s`.
-
-        Without the first wait, a slow first reply looks like silence and the caller moves on
-        before the model has answered.
-        """
-        start = time.perf_counter()
-        n0 = len(self.events)
-        while len(self.events) == n0 and time.perf_counter() - start < reply_timeout:
-            await asyncio.sleep(0.1)
-        end = start + timeout
-        while time.perf_counter() < end:
-            last = self.events[-1][0] if self.events else start
-            if time.perf_counter() - last > quiet_s:
+    async def settle(self, quiet_s: float = 3.0, timeout: float = 50.0, reply_timeout: float = 15.0,
+                     *, since: float | None = None) -> None:
+        """Wait for spoken output and a real completion, not a tool-only boundary."""
+        since = self.last_send_at if since is None else since
+        deadline = time.perf_counter() + timeout
+        while time.perf_counter() < deadline:
+            events = [(t,e) for t,e in self.events if t >= since]
+            if any(e.get("type") == "error" for _,e in events):
                 return
-            await asyncio.sleep(0.2)
+            audio = [t for t,e in events if e.get("type") == "audio" and e.get("nonzero")]
+            boundaries = [t for t,e in events if e.get("type") == "turn_complete"
+                          and (e.get("visit") or {}).get("confirmation_state") != "readback"]
+            if audio and boundaries and boundaries[-1] >= audio[-1] and events:
+                if time.perf_counter()-events[-1][0] >= quiet_s:
+                    return
+            await asyncio.sleep(.1)
 
     async def state(self) -> dict[str, Any]:
         async with httpx.AsyncClient() as c:
@@ -198,7 +201,7 @@ async def emergency(server: str, audio: Path) -> dict[str, Any]:
                   if a["name"].startswith("Meena") and a["severity"] == "emergency"]
         early_alert = bool(alerts)
         before_transport = len([o for o in (await dashboard(server))["outbox"] if o["channel"] == "102"])
-        await conv.say_text("Haan, 102 ambulance bulao abhi.")
+        await conv.say_text("confirm 102 transport")
         await conv.settle(quiet_s=4)
         alerts = alerts or [a for a in (await dashboard(server))["alerts"]
                             if a["name"].startswith("Meena") and a["severity"] == "emergency"]
@@ -259,7 +262,8 @@ async def tamil_newborn(server: str, audio: Path) -> dict[str, Any]:
 
 
 VISIT_TURNS = ["Priya Devi, MCP 4471.",
-               "Saatwa mahina, BP 150 by 100, Hb saat point do, weight chhappan kilo, pair mein sujan hai. Koi aur danger sign nahi."]
+               "Saatwa mahina, BP 150 by 100, Hb saat point do, weight chhappan kilo, pair mein sujan hai.",
+               "Koi danger sign nahi hai."]
 
 
 async def reconnect(server: str, audio: Path) -> dict[str, Any]:

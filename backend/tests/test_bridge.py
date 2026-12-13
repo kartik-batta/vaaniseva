@@ -657,3 +657,24 @@ async def test_user_input_at_readback_boundary_revokes_permission(tmp_path):
         assert not store.visits
     finally:
         bridge._clear_readback_output()
+
+
+def test_negative_screening_after_measurement_only_sentence():
+    from app.confirmation import explicit_negative_screening
+    assert explicit_negative_screening("BP 110/70, Hb 11.5, weight 50 kilo. Koi danger sign nahi hai.", "anc")
+    assert not explicit_negative_screening("Severe headache. Koi danger sign nahi hai.", "anc")
+    assert not explicit_negative_screening("BP 110/70? No danger signs.", "anc")
+    assert not explicit_negative_screening("BP 110/70. No other danger signs.", "anc")
+
+
+async def test_invalid_maternal_weight_cannot_be_saved(tmp_path):
+    store = Store(tmp_path)
+    router = ToolRouter(store, visit_id="invalid-weight")
+    assert (await router.review_identity("Priya Devi MCP 4471", router.revision_token()))["ok"]
+    result = await router.call("update_visit", {
+        "gestational_weeks":30,"bp_systolic":140,"bp_diastolic":90,
+        "hb_g_dl":7.2,"weight_kg":7,"danger_signs":[]})
+    assert not result["complete"] and "Repeat the maternal weight" in result["next_step"]
+    assert not (await router.call("begin_readback", {}))["ok"]
+    assert not (await router.call("save_visit", {"confirmed":True}))["ok"]
+    assert not store.visits

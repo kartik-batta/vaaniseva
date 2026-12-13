@@ -39,7 +39,7 @@ async def check():
                 await field.fill("Priya Devi MCP 4471")
                 await submit.click()
                 await expect(page.locator(".readback h2")).to_have_text("Priya Devi",timeout=15000)
-                await expect(page.get_by_text("Identity verified on screen. Continue with visit measurements.",exact=True)).to_be_visible()
+                await expect(page.get_by_text("Identity verified on screen. Continue with visit measurements.",exact=True).first).to_be_visible()
                 await expect(field).to_have_count(0)
                 # The fallback is a user review, not model authorization and never a save.
                 async with httpx.AsyncClient() as c:

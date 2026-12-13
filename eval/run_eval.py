@@ -46,6 +46,7 @@ async def wait_turn(ws, timeout: float = 20.0, boundary: dict | None = None) -> 
     t0 = time.perf_counter()
     deadline = t0 + timeout
     first_at = None
+    saw_audio = False
     while True:
         try:
             remaining = deadline - time.perf_counter()
@@ -55,12 +56,18 @@ async def wait_turn(ws, timeout: float = 20.0, boundary: dict | None = None) -> 
         except asyncio.TimeoutError:
             return {"timeout": True, "first_audio_ms": None, "completed": False}
         if isinstance(msg, bytes):
+            if not any(msg):
+                continue
+            saw_audio = True
             if first_audio is None:
                 first_at = time.perf_counter()
                 first_audio = round((first_at - t0) * 1000)
             continue
         evt = json.loads(msg)
         if evt["type"] == "turn_complete":
+            phase = (evt.get("visit") or {}).get("confirmation_state")
+            if not saw_audio or phase == "readback":
+                continue
             if boundary is not None:
                 sent = boundary.get("sent")
                 first_audio = round((first_at - sent) * 1000) if sent is not None and first_at is not None and first_at >= sent else None
@@ -115,11 +122,17 @@ async def run_task(server: str, task: dict, mode: str, snr: str | None, audio_di
                 if not reader.done():
                     reader.cancel()
                 await asyncio.gather(reader, return_exceptions=True)
-            # Drain follow-ups separately; never count them as user-turn latency.
-            while True:
-                follow = await wait_turn(ws, timeout=2.5)
-                if follow["timeout"]:
+            # Drain late events separately, with a bounded quiet period.
+            deadline = time.perf_counter() + 8
+            while time.perf_counter() < deadline:
+                try:
+                    msg = await asyncio.wait_for(ws.recv(), timeout=max(.001,min(2.5, deadline-time.perf_counter())))
+                except asyncio.TimeoutError:
                     break
+                if not isinstance(msg, bytes):
+                    evt = json.loads(msg)
+                    if evt.get("type") == "error":
+                        raise RuntimeError(evt["message"])
     return await snapshot(server, task, visit, timings)
 
 

@@ -276,6 +276,7 @@ class ToolRouter:
                     if fields.get(key) == [] and not (
                         self.identity_input_complete and not self.identity_overflow
                         and explicit_negative_screening(self.identity_turn, self.visit_type)
+                        and not self.draft.get(key)
                     ):
                         fields.pop(key)
                         withheld.append(key)
@@ -492,6 +493,8 @@ class ToolRouter:
         self.store.publish("draft", {"visit": st})
         guidance = ("Call begin_readback and speak its exact text; ask for explicit save permission." if st["complete"]
                     else f"Ask only for: {', '.join(st['missing_fields'] + st['issues'])}.")
+        if any(issue.startswith("weight_kg=") for issue in st["issues"]):
+            guidance = ("Repeat the maternal weight in digits; do not infer 60 from 7 or change it without a new report. " + guidance)
         if st["risk_level"] == "emergency":
             guidance = ("EMERGENCY signs present. The ANM has been alerted. Tell the ASHA calmly to arrange urgent "
                         "care now. If the ASHA wants the simulated 102 workflow, ask her to say 'confirm 102 transport'. "

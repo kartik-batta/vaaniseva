@@ -36,3 +36,20 @@ def test_grader_checks_slots_and_save(monkeypatch):
     out["state"]["draft"]["bp_systolic"] = 140
     ok, why = run_eval.grade(task, out)
     assert not ok and "bp_systolic" in why[0]
+
+
+async def test_wait_turn_ignores_tool_only_and_pending_readback():
+    import json
+    class WS:
+        def __init__(self):
+            self.events = iter([
+                json.dumps({"type":"turn_complete","visit":{"confirmation_state":"draft"}}),
+                b"\x00"*4,
+                b"\x01\x00",
+                json.dumps({"type":"turn_complete","visit":{"confirmation_state":"readback"}}),
+                json.dumps({"type":"turn_complete","visit":{"confirmation_state":"awaiting_confirmation"}}),
+            ])
+        async def recv(self):
+            return next(self.events)
+    result = await run_eval.wait_turn(WS(), timeout=1)
+    assert result["completed"] and result["first_audio_ms"] is not None
