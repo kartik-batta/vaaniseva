@@ -23,6 +23,10 @@ export default function VoiceConsole() {
   const [networkMs,setNetworkMs] = useState(null)
   const [gate, setGate] = useState(true)
   const [text, setText] = useState('')
+  const [identityText, setIdentityText] = useState('')
+  const [reviewText, setReviewText] = useState('')
+  const [identityError, setIdentityError] = useState('')
+  const [identityBusy, setIdentityBusy] = useState(false)
   const [hints, setHints] = useState([])
   const [lang, setLang] = useState('hi-IN')
   const session = useRef(null)
@@ -52,7 +56,13 @@ export default function VoiceConsole() {
 
   const onEvent = (e) => {
     switch (e.type) {
-      case 'ready': if (e.visit) setVisit(e.visit); break
+      case 'ready': if (e.visit) setVisit(e.visit); setIdentityBusy(false); setReviewText(''); break
+      case 'identity_review_offer': setReviewText(e.text || ''); break
+      case 'identity_review_result':
+        setIdentityBusy(false); if(e.visit) setVisit(e.visit)
+        setIdentityError(e.result?.ok ? '' : (e.result?.error || 'Identity not verified'))
+        if(e.result?.ok) { setIdentityText(''); setReviewText(''); push({kind:'event',text:'Identity verified on screen. Continue with visit measurements.'}) }
+        break
       case 'transcript': push({ kind: 'say', role: e.role, text: e.text }); break
       case 'turn_complete': if (e.visit) setVisit(e.visit); setLog((l) => l.map((x, i) => (i === l.length - 1 ? { ...x, closed: true } : x))); break
       case 'interrupted':
@@ -69,7 +79,7 @@ export default function VoiceConsole() {
         }
         {
           const unverified = e.name === 'get_beneficiary_history' && !e.result?.identity_verified
-          push({ kind: 'tool', text: `${e.name} → ${unverified ? 'Identity not verified — type name and MCP together or repeat' : e.result?.ok ? 'ok' : e.result?.error || 'failed'}`, ok: e.result?.ok && !unverified })
+          push({ kind: 'tool', text: `${e.name} → ${unverified ? 'Identity not verified — check both identifiers in the identity review below' : e.result?.ok ? 'ok' : e.result?.error || 'failed'}`, ok: e.result?.ok && !unverified })
         }
         break
       case 'usage': setCost(e.session_cost_rs); break
@@ -86,9 +96,10 @@ export default function VoiceConsole() {
     session.current = s
     try { await s.start() } catch (err) { setStatus('error'); push({ kind: 'event', text: `Microphone: ${err.message}`, error: true }) }
   }
-  const stop = async () => { await session.current?.stop(); session.current = null }
+  const stop = async () => { await session.current?.stop(); session.current = null; setIdentityBusy(false); setReviewText('') }
   const newVisit = async () => {
     await stop()
+    setIdentityText(''); setReviewText(''); setIdentityError(''); setIdentityBusy(false)
     setVisitId(newVisitId()); setLog([]); setVisit(null); setChanged(new Set()); setCost(0); setTtfas([]); setBargeins([]); setToolMs(null); setPlaybackMs(null); setNetworkMs(null); setStatus('idle')
   }
   const sendText = (ev) => {
@@ -97,6 +108,13 @@ export default function VoiceConsole() {
     push({ kind: 'say', role: 'user', text, closed: true })
     session.current.sendText(text)
     setText('')
+  }
+  const verifyIdentity = ev => {
+    ev.preventDefault()
+    if(status !== 'live' || !session.current || !visit?.draft_revision || !identityText.trim()) return
+    setIdentityError('')
+    if(session.current.reviewIdentity(identityText, visit.draft_revision)) setIdentityBusy(true)
+    else setIdentityError('No active connection. Reconnect to verify.')
   }
   const live = ['live', 'connecting', 'reconnecting'].includes(status)
   const p50 = percentile(ttfas, 0.5)
@@ -133,6 +151,16 @@ export default function VoiceConsole() {
           ))}
           <div ref={logEnd} />
         </div>
+        {!visit?.identity_verified && !visit?.saved && <form className="card" onSubmit={verifyIdentity}>
+          <h3>Verify beneficiary on screen</h3>
+          <p className="muted">If voice verification is unavailable, check the beneficiary's name and MCP number against the card. Enter or correct both below. This verifies identity only; no visit is saved.</p>
+          {reviewText && <button type="button" className="ghost" disabled={identityBusy || status !== 'live'} onClick={()=>setIdentityText(reviewText)}>Use recognized speech for review</button>}
+          <label htmlFor="identity-review">Name and MCP number</label>
+          <input id="identity-review" value={identityText} maxLength={400} placeholder="e.g. Priya Devi MCP 4471" onChange={e=>setIdentityText(e.target.value)} disabled={identityBusy || status !== 'live'} />
+          <button type="submit" disabled={identityBusy || status !== 'live' || !visit?.draft_revision || !identityText.trim()}>I checked both identifiers — verify identity</button>
+          {identityError && <p className="issue" role="alert">{identityError}</p>}
+        </form>}
+        {visit?.identity_verified && <p className="note" role="status">Identity verified{visit.identity_source === 'user_review' ? ' on screen' : ''}. Continue with visit measurements.</p>}
         <form className="typebox" onSubmit={sendText}>
           <label htmlFor="type-in" className="sr-only">Type instead of speaking</label>
           <input id="type-in" value={text} onChange={(e) => setText(e.target.value)} placeholder="Type instead (e.g. haan save karo)" disabled={!live} />

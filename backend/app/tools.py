@@ -130,6 +130,7 @@ class ToolRouter:
         self.tap_confirmed_by: str | None = None
         self.confirmation = Confirmation()
         self.identity_verified = False
+        self.identity_source: str | None = None
         self.identity_turn = ""
         self.identity_input_complete = False
         self.identity_overflow = False
@@ -143,6 +144,7 @@ class ToolRouter:
     def durable_state(self):
         return {"asha_id": self.asha_id, "beneficiary_id": (self.beneficiary or {}).get("id"),
                 "visit_type": self.visit_type, "draft": self.draft, "identity_verified": self.identity_verified,
+                "identity_source": self.identity_source,
                 "revision_number": self.confirmation.revision_number, "saved": self.saved_visit is not None,
                 "alerted_emergency": self.alerted_emergency, "cost_rs": self.cost_rs,
                 "transport_results": self.transport_results, "transport_receipts": self.transport_receipts,
@@ -154,6 +156,7 @@ class ToolRouter:
         self.visit_type = state["visit_type"]
         self.draft = state["draft"]
         self.identity_verified = state["identity_verified"]
+        self.identity_source = state.get("identity_source") if self.identity_verified else None
         self.saved_visit = next((v for v in self.store.visits if v["id"] == self.visit_id), None)
         if bool(self.saved_visit) != state["saved"]:
             raise ValueError("Inconsistent committed visit snapshot")
@@ -311,6 +314,7 @@ class ToolRouter:
             if self.beneficiary and self.identity_verified else None,
             "draft": dict(self.draft),
             "identity_verified": self.identity_verified,
+            "identity_source": self.identity_source if self.identity_verified else None,
             "draft_revision": self.revision_token(),
             "confirmation_state": "committed" if self.saved_visit else self.confirmation.phase,
             "saved": self.saved_visit is not None,
@@ -322,6 +326,37 @@ class ToolRouter:
         }
 
     # ------------------------------------------------------------------ tools
+    async def review_identity(self, text: str, revision: str) -> dict[str, Any]:
+        """Explicit ASHA-reviewed text, never callable as a model tool.
+
+        The user must verify both identifiers against the card. An incomplete
+        provider transcript may be copied into the form but cannot authorize
+        anything until the user submits the reviewed text.
+        """
+        async with self.call_lock:
+            with self.store.atomic():
+                if self.saved_visit or revision != self.revision_token():
+                    return {"ok": False, "error": "Visit changed or is saved. Review the current record."}
+                if self.identity_verified:
+                    return {"ok": False, "error": "Identity already verified. Start a new visit to change patient."}
+                if not isinstance(text, str) or not 1 <= len(text.strip()) <= 400:
+                    return {"ok": False, "error": "Enter both the name and MCP card number."}
+                matched = identity_matches(self.store.beneficiaries.values(), text, require_both=True)
+                if len(matched) != 1 or identity_conflict(matched[0], text, text):
+                    return {"ok": False, "error": "Name and MCP must uniquely match the same beneficiary. Check the card."}
+                # Use the user's explicit reviewed text, not model arguments.
+                self.invalidate_input()
+                self.on_user_text(text, final=True)
+                result = await self._t_get_beneficiary_history(text)
+                self.invalidate_input()  # does not carry forward save/transport consent
+                if result.get("identity_verified") is True:
+                    self.identity_source = "user_review"
+                    self.store.log("identity_reviewed", visit_id=self.visit_id,
+                                   beneficiary_id=matched[0]["id"], by=self.asha_id,
+                                   revision=self.revision_token(), source="user_review")
+                    return {"ok": True, "identity_verified": True, "source": "user_review"}
+                return {"ok": False, "error": "Identity not verified. Check both identifiers."}
+
     async def _t_get_beneficiary_history(self, query: str) -> dict[str, Any]:
         if self.saved_visit:
             return {"ok": False, "error": "Saved visit is locked. Start a new visit."}
@@ -332,6 +367,7 @@ class ToolRouter:
                 or (observed and any(b["id"] != candidates[0]["id"] for b in observed))):
             self.beneficiary = None
             self.identity_verified = False
+            self.identity_source = None
             self.draft = {}
             self.alerted_emergency = False
             self.transport_results = {}
@@ -343,6 +379,7 @@ class ToolRouter:
         if old_id != b["id"]:
             self.draft = {"beneficiary_id": b["id"]}
             self.identity_verified = False
+            self.identity_source = None
             self.alerted_emergency = False
             self.recent_calls.clear()
             self.transport_results = dict(self.transport_receipts.get(b["id"], {}))
@@ -354,6 +391,7 @@ class ToolRouter:
                 and len(verified) == 1 and verified[0]["id"] == b["id"]):
             if not self.identity_verified:
                 self.changed_revision()
+                self.identity_source = "completed_input"
             self.identity_verified = True
         self.beneficiary = b
         self.draft["beneficiary_id"] = b["id"]
@@ -450,6 +488,7 @@ class ToolRouter:
                  "asha_id": self.asha_id, "cost_rs": round(self.cost_rs, 2), "actions": [],
                  "confirmed_via": "screen tap (offline note)" if confirmed_by_tap else "voice",
                  "confirmed_revision": confirmed_revision,
+                 "identity_source": self.identity_source,
                  "ruleset_version": rules.RULESET_VERSION,
                  "ruleset_review_status": rules.RULESET_REVIEW_STATUS,
                  "screening_status": st["screening_status"], "unassessed_fields": st["unassessed_fields"]}

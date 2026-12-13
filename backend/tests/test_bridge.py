@@ -209,3 +209,71 @@ async def test_pending_lookup_cancellation(tmp_path):
     await bridge.handle(msg(server_content=types.LiveServerContent(
         input_transcription=types.Transcription(text="Priya Devi MCP 4471", finished=True))), session)
     assert not session.tool_responses and not router.identity_verified
+
+
+async def test_review_identity_without_provider_final(tmp_path, monkeypatch):
+    import app.live_bridge as lb
+    monkeypatch.setattr(lb, "IDENTITY_TRANSCRIPT_WAIT_S", .01)
+    store = Store(tmp_path)
+    router = ToolRouter(store, visit_id="review")
+    session = FakeSession([])
+    ws = FakeWS([])
+    bridge = LiveBridge(ws, router, store, Settings(api_key="x"), connect=lambda cfg: FakeCM(session))
+    await bridge.handle(msg(server_content=types.LiveServerContent(
+        input_transcription=types.Transcription(text="Priya Devi ka visit hai MCP card 4471."))), session)
+    await bridge.handle(msg(tool_call=types.LiveServerToolCall(
+        function_calls=[fc("get_beneficiary_history", {"query":"Priya Devi MCP 4471"}, 1)])), session)
+    await asyncio.sleep(.05)
+    assert not router.identity_verified and not store.visits
+    offers = [e for e in ws.sent_text if e["type"]=="identity_review_offer"]
+    assert offers[-1]["text"]=="Priya Devi ka visit hai MCP card 4471."
+    await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)),session)
+    ws.incoming=[{"type":"websocket.receive","text":json.dumps({"type":"review_identity","text":offers[-1]["text"],
+                    "revision":router.revision_token()})},{"type":"websocket.disconnect"}]
+    await bridge._uplink(session)
+    result=next(e for e in ws.sent_text if e["type"]=="identity_review_result")
+    assert result["result"]["ok"] and result["visit"]["identity_source"]=="user_review"
+    assert router.identity_verified and not router.identity_input_complete and not store.visits
+    # Verified identity permits subsequent measurements, even with no final transcript;
+    # it does not permit a model-only save.
+    await bridge.handle(msg(tool_call=types.LiveServerToolCall(
+        function_calls=[fc("get_beneficiary_history", {"query":"Priya Devi MCP 4471"}, 2)])),session)
+    assert session.tool_responses[-1].response["identity_verified"]
+    result=await router.call("update_visit",{"gestational_weeks":30,"bp_systolic":150,"bp_diastolic":100,
+        "hb_g_dl":7.2,"weight_kg":60,"danger_signs":[]})
+    assert result["ok"] and router.state()["complete"]
+    assert not (await router.call("save_visit",{"confirmed":True}))["ok"]
+    assert not store.visits
+
+
+async def test_review_identity_rejects_wrong_partial_and_stale(tmp_path):
+    store=Store(tmp_path)
+    router=ToolRouter(store,visit_id="review-refuse")
+    rev=router.revision_token()
+    for text in ("Priya Devi","4471","Priya Devi MCP 5102","Priya Devi MCP 4471 5102",
+                 "Priya Devi Meena Kumari MCP 4471","",None,True):
+        assert not (await router.review_identity(text,rev))["ok"]
+        assert not router.identity_verified
+    assert not (await router.review_identity("Priya Devi MCP 4471","stale"))["ok"]
+    assert not (await router.call("review_identity",{"text":"Priya Devi MCP 4471","revision":rev}))["ok"]
+    assert not store.visits
+    assert (await router.review_identity("प्रिया देवी MCP ४४७१",rev))["ok"]
+    assert not (await router.review_identity("Meena Kumari MCP 5102",router.revision_token()))["ok"]
+    assert router.beneficiary["id"]=="ben-4471" and router.identity_source=="user_review"
+    assert not store.visits
+
+
+async def test_user_review_does_not_cross_pending_lookup(tmp_path):
+    store=Store(tmp_path)
+    router=ToolRouter(store,visit_id="pending-review")
+    session=FakeSession([])
+    ws=FakeWS([])
+    bridge=LiveBridge(ws,router,store,Settings(api_key="x"),connect=lambda cfg:FakeCM(session))
+    await bridge.handle(msg(tool_call=types.LiveServerToolCall(
+        function_calls=[fc("get_beneficiary_history",{"query":"Meena Kumari MCP 5102"},1)])),session)
+    ws.incoming=[{"type":"websocket.receive","text":json.dumps({"type":"review_identity","text":"Priya Devi MCP 4471",
+                   "revision":router.revision_token()})},{"type":"websocket.disconnect"}]
+    await bridge._uplink(session)
+    assert len(session.tool_responses)==1 and not session.tool_responses[0].response["ok"]
+    assert bridge.pending_identity is None and router.beneficiary["id"]=="ben-4471"
+    assert router.identity_source=="user_review" and not store.visits

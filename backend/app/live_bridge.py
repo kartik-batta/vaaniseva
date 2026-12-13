@@ -201,6 +201,12 @@ class LiveBridge:
                         self.typed_turn = True
                         self.router.on_user_text(data["text"])
                         await session.send_realtime_input(text=data["text"])
+                elif kind == "review_identity":
+                    async with self.event_lock:
+                        await self._finish_pending_identity(session, allow_lookup=False)
+                        result = await self.router.review_identity(data.get("text"), data.get("revision"))
+                        await self.send_json({"type": "identity_review_result", "result": result,
+                                              "visit": self.router.state()})
                 elif kind == "audio_end":
                     await session.send_realtime_input(audio_stream_end=True)
                 elif kind == "ping":
@@ -284,6 +290,7 @@ class LiveBridge:
             await self._finish_pending_identity(session, allow_lookup=False)
             # Only the read-only identity lookup may wait; never defer a save or transport.
             if (len(calls) == 1 and calls[0].name == "get_beneficiary_history"
+                    and not self.router.identity_verified
                     and not self.router.identity_input_complete and not self.typed_turn
                     and not (sc and (sc.interrupted or sc.turn_complete))):
                 self.pending_identity = calls
@@ -318,7 +325,7 @@ class LiveBridge:
             if refuse_identity:
                 # No final input evidence before the bounded deadline/boundary.
                 result = {"ok": False, "identity_verified": False,
-                          "error": "Final voice transcript unavailable; type both name and MCP card together or repeat."}
+                          "error": "Final voice transcript unavailable. Ask the ASHA to check and verify both identifiers using the on-screen identity review."}
             else:
                 result = await self.router.call(fc.name, fc.args or {})
             if fc.name == "get_beneficiary_history" and not result.get("identity_verified"):
@@ -329,6 +336,11 @@ class LiveBridge:
             ms = round((time.perf_counter() - t0) * 1000, 1)
             await self.send_json({"type": "tool", "name": fc.name, "args": fc.args, "result": result,
                                   "ms": ms, "visit": self.router.state()})
+            if fc.name == "get_beneficiary_history" and not result.get("identity_verified"):
+                # Display input transcript only to the authenticated browser for review,
+                # never turn a partial transcript into final voice evidence.
+                await self.send_json({"type": "identity_review_offer",
+                                      "text": self.router.identity_turn if not self.router.identity_overflow else ""})
             extra: dict[str, Any] = {}
             if self.s.function_behavior == "NON_BLOCKING":
                 extra["scheduling"] = types.FunctionResponseScheduling.WHEN_IDLE
