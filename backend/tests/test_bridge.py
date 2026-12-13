@@ -374,3 +374,67 @@ async def test_probe_counts_are_local_opt_in_and_content_free(tmp_path):
         await bridge._uplink(session)
         assert bridge.diagnostics is None
         assert not any(e["type"]=="probe_snapshot" for e in ws.sent_text)
+
+
+async def _ready_readback_bridge(tmp_path):
+    store = Store(tmp_path)
+    router = ToolRouter(store, visit_id="duplicate-readback")
+    assert (await router.review_identity("Priya Devi MCP 4471", router.revision_token()))["ok"]
+    assert (await router.call("update_visit", {
+        "gestational_weeks": 30, "bp_systolic": 150, "bp_diastolic": 100,
+        "hb_g_dl": 7.2, "weight_kg": 56, "danger_signs": [],
+    }))["complete"]
+    session = FakeSession([])
+    bridge = LiveBridge(FakeWS([]), router, store,
+                        Settings(api_key="x", model="gemini-3.8-live"),
+                        connect=lambda cfg: FakeCM(session))
+    rb = await router.call("begin_readback", {})
+    assert rb["ok"]
+    for m in turn(audio=True, output=rb["text"], complete=True):
+        await bridge.handle(m, session)
+    assert router.confirmation.phase == "awaiting_confirmation"
+    return bridge, router, session, store
+
+
+async def test_empty_duplicate_readback_completion_preserves_revision(tmp_path):
+    bridge, router, session, store = await _ready_readback_bridge(tmp_path)
+    revision = router.revision_token()
+    for _ in range(2):
+        await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+    assert router.confirmation.phase == "awaiting_confirmation"
+    assert not (await router.call("save_visit", {"confirmed": True}))["ok"]
+    bridge.input_lifecycle.audio()
+    await bridge.handle(msg(server_content=types.LiveServerContent(
+        input_transcription=types.Transcription(text="confirm save"))), session)
+    await bridge.handle(msg(tool_call=types.LiveServerToolCall(
+        function_calls=[fc("save_visit", {"confirmed": True}, 9)])), session)
+    assert session.tool_responses[-1].response["ok"]
+    assert len(store.visits) == 1
+    assert router.saved_visit["confirmed_revision"] == revision
+    assert router.saved_visit["slots"]["bp_systolic"] == 150
+
+
+async def test_new_interaction_completion_revokes_readback(tmp_path):
+    bridge, router, session, store = await _ready_readback_bridge(tmp_path)
+    for m in turn(user="not yet", complete=False):
+        await bridge.handle(m, session)
+    await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+    assert router.confirmation.phase == "draft"
+    assert not (await router.call("save_visit", {"confirmed": True}))["ok"]
+    assert not store.visits
+
+
+async def test_interruption_and_changed_revision_not_resurrected(tmp_path):
+    bridge, router, session, store = await _ready_readback_bridge(tmp_path)
+    for m in turn(interrupted=True):
+        await bridge.handle(m, session)
+    await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+    assert router.confirmation.phase == "draft"
+    rb = await router.call("begin_readback", {})
+    for m in turn(audio=True, output=rb["text"], complete=True):
+        await bridge.handle(m, session)
+    await router.call("update_visit", {"weight_kg": 57})
+    await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+    router.on_user_text("confirm save")
+    assert not (await router.call("save_visit", {"confirmed": True}))["ok"]
+    assert not store.visits

@@ -124,6 +124,7 @@ class LiveBridge:
         self.expose_resume = True
         self.send_lock = asyncio.Lock()
         self.typed_turn = False
+        self.readback_completion_seen = False
         self.input_lifecycle = InputLifecycle(settings.model)
         self.event_lock = asyncio.Lock()
         self.pending_identity = None
@@ -207,8 +208,10 @@ class LiveBridge:
                 if any(msg["bytes"]):
                     self._diag("nonzero_audio_frames_received")
                 async with self.event_lock:
-                    if not self.typed_turn and any(msg["bytes"]):
-                        self.input_lifecycle.audio()
+                    if any(msg["bytes"]):
+                        self.readback_completion_seen = False
+                        if not self.typed_turn:
+                            self.input_lifecycle.audio()
                     await session.send_realtime_input(audio=types.Blob(data=msg["bytes"], mime_type=INPUT_MIME))
                     self._diag("audio_frames_forwarded")
                     self._diag("audio_bytes_forwarded", len(msg["bytes"]))
@@ -223,6 +226,7 @@ class LiveBridge:
                             self.router.invalidate_input()
                         self.input_lifecycle.reset()
                         self.typed_turn = True
+                        self.readback_completion_seen = False
                         self.router.on_user_text(data["text"])
                         await session.send_realtime_input(text=data["text"])
                         self._diag("typed_turns_forwarded")
@@ -230,6 +234,7 @@ class LiveBridge:
                     async with self.event_lock:
                         await self._finish_pending_identity(session, allow_lookup=False)
                         self.input_lifecycle.reset()
+                        self.readback_completion_seen = False
                         result = await self.router.review_identity(data.get("text"), data.get("revision"))
                         await self.send_json({"type": "identity_review_result", "result": result,
                                               "visit": self.router.state()})
@@ -296,6 +301,27 @@ class LiveBridge:
                 self._clear_pending_identity()
         sc = m.server_content
         done = sc is not None and interaction_done(sc)
+        # Only coalesce an empty completion immediately following a verified
+        # readback. Any evidence of a new interaction restores fail-closed
+        # handling; never coalesce interruptions or tool cancellations.
+        activity = bool(
+            m.tool_call or m.tool_call_cancellation
+            or getattr(m, "voice_activity", None)
+            or getattr(m, "voice_activity_detection_signal", None)
+            or (sc is not None and (
+                sc.interrupted or sc.input_transcription or sc.output_transcription
+                or getattr(sc, "interim_input_transcription", None)
+                or sc.model_turn or getattr(sc, "generation_complete", False)
+            ))
+        )
+        if activity:
+            self.readback_completion_seen = False
+        if (done and not activity and self.readback_completion_seen
+                and self.router.confirmation.phase == "awaiting_confirmation"
+                and not self.router.user_text_since_update
+                and not self.router.user_transcript_complete):
+            self._diag("duplicate_readback_completions")
+            done = False
         if sc is not None:
             self._diag("provider_content_events")
             if getattr(sc, "interim_input_transcription", None) is not None:
@@ -367,7 +393,17 @@ class LiveBridge:
                 self.turn_started_audio = False
                 await self.send_json({"type": "interrupted", "visit": self.router.state()})
             if done:
+                before = self.router.confirmation.phase
                 self.router.on_turn_complete()
+                after = self.router.confirmation.phase
+                self.readback_completion_seen = (
+                    before == "readback" and after == "awaiting_confirmation"
+                )
+                if before == "readback":
+                    self._diag("readback_completed" if self.readback_completion_seen
+                               else "readback_rejected")
+                elif before == "awaiting_confirmation":
+                    self._diag("readback_permission_revoked")
                 self.input_lifecycle.reset()
                 self.typed_turn = False
                 self.turn_started_audio = False
