@@ -91,3 +91,7 @@ Release gates: deterministic tests/build/secret scan green, strict live checks o
 ## 6. Definition of release done
 
 Release owner verifies branch/tag SHA, deployment run, immutable image digest, deployed revision and exact-commit test results; verifies access control and health; documents known gaps and data recovery boundaries; publishes release notes and source snapshot, and preserves prior rollback target. No real patient data. No deployment or production traffic changes without explicit approval.
+
+## Release-driven deployment automation
+
+See [RELEASE_AUTOMATION.md](RELEASE_AUTOMATION.md). Once configured, published prerelease tags deploy to the candidate service after exact-commit CI; stable release jobs require explicit exact-SHA approval. The historical main-only workflow has been replaced. No release publication, IAM setup or cloud rollout occurs from merging this PR.

@@ -1,105 +1,107 @@
-# Deploys VaaniSeva to Cloud Run from main, using keyless Workload Identity Federation.
-# One-time setup: run deploy/setup_github_deploy.sh in Google Cloud Shell, then add the four
-# GCP_* repository variables it prints. No cloud key is stored in GitHub.
+# Published releases only; never deploy on a main merge or PR.
 name: Deploy to Cloud Run
-
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
-      public:
-        description: "Reachable by URL (still protected by the access code)"
-        type: boolean
-        default: true
-      model:
-        description: "Gemini Live model"
-        default: "gemini-3.8-live"
-
+      tag:
+        description: "Existing published release tag (explicit retry)"
+        required: true
+        type: string
 permissions:
   contents: read
-  id-token: write   # lets the job request a GitHub OIDC token for Google's federation
-
-concurrency:
-  group: deploy
-  cancel-in-progress: false
-
 jobs:
-  deploy:
-    if: github.ref == 'refs/heads/main'
+  prepare:
+    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: production
-    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      tag: ${{ steps.plan.outputs.tag }}
+      target: ${{ steps.plan.outputs.target }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - name: Check setup
+      - id: plan
+        name: Verify published tag, frozen branch and exact-commit CI
         env:
-          GCP_PROJECT: ${{ vars.GCP_PROJECT }}
-          GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
-          GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
-          MODEL: ${{ github.event.inputs.model }}
-        run: |
-          for v in GCP_PROJECT GCP_WIF_PROVIDER GCP_DEPLOY_SA; do
-            if [ -z "${!v}" ]; then
-              echo "::error::Variable $v is missing. Add it to the production environment (or as a repository variable); deploy/setup_github_deploy.sh prints the values."
-              exit 1
-            fi
-          done
-          printf '%s' "$MODEL" | grep -Eq '^[A-Za-z0-9._-]{3,80}$' || { echo "::error::invalid model name"; exit 1; }
-
-      - id: auth
-        uses: google-github-actions/auth@v2
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: python3 scripts/release_deploy_plan.py
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment: ${{ needs.prepare.outputs.target }}
+    concurrency:
+      group: release-deploy-${{ needs.prepare.outputs.target }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 35
+    env:
+      SHA: ${{ needs.prepare.outputs.sha }}
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      TARGET: ${{ needs.prepare.outputs.target }}
+      PROJECT: ${{ vars.GCP_PROJECT }}
+      REGION: asia-south1
+      DEPLOY_SA: ${{ vars.RELEASE_DEPLOY_SA }}
+      WIF_PROVIDER: ${{ vars.RELEASE_WIF_PROVIDER }}
+      APPROVED_PRODUCTION_SHA: ${{ vars.APPROVED_PRODUCTION_SHA }}
+    steps:
+      - uses: actions/checkout@v4
         with:
-          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOY_SA }}
-
-      - uses: google-github-actions/setup-gcloud@v2
-
-      - name: Deploy
-        shell: bash   # -eo pipefail: a failing deploy must fail this step even though it is piped to tee
-        env:
-          PROJECT: ${{ vars.GCP_PROJECT }}
-          REGION: ${{ vars.GCP_REGION || 'asia-south1' }}
-          GEMINI_LIVE_MODEL: ${{ github.event.inputs.model }}
-          ALLOW_PUBLIC: ${{ github.event.inputs.public }}
-          DEPLOY_ONLY: "true"
-          APP_BUILD_SHA: ${{ github.sha }}
-          ANM_SECRET: ${{ vars.ANM_SECRET }}
-          ADMIN_SECRET: ${{ vars.ADMIN_SECRET }}
-          STATE_BACKEND: ${{ vars.STATE_BACKEND || 'memory' }}
-          FIRESTORE_DATABASE: ${{ vars.FIRESTORE_DATABASE || '(default)' }}
-          FIRESTORE_COLLECTION: ${{ vars.FIRESTORE_COLLECTION || 'vaaniseva_workspaces_v1' }}
-          FHIR_BACKEND: ${{ vars.FHIR_BACKEND || 'local' }}
-          FHIR_STORE_PATH: ${{ vars.FHIR_STORE_PATH }}
-          FHIR_VALIDATE_ABDM: ${{ vars.FHIR_VALIDATE_ABDM || 'false' }}
-          RUNTIME_SA: ${{ vars.GCP_RUNTIME_SA }}
-          MODEL_BACKEND: ${{ vars.MODEL_BACKEND || 'developer' }}
-          VERTEX_LOCATION: ${{ vars.VERTEX_LOCATION }}
-          VERTEX_API_VERSION: ${{ vars.VERTEX_API_VERSION || 'v1beta1' }}
-          REQUIRE_REGIONAL_ENDPOINT: ${{ vars.REQUIRE_REGIONAL_ENDPOINT || 'true' }}
-        run: |
-          # The auth step's credentials file must never be uploaded with the source.
-          grep -q 'gha-creds' .gcloudignore || { echo "::error::.gcloudignore must exclude gha-creds-*.json"; exit 1; }
-          ./deploy/cloud_run.sh 2>&1 | tee deploy.txt
-
-      - name: Check health and publish the URL
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Fail closed on missing configuration or production approval
         shell: bash
-        env:
-          PUBLIC: ${{ github.event.inputs.public }}
-          APP_URL: ${{ vars.APP_URL || 'https://vaaniseva.cloud.run' }}   # custom domain mapped in Google Cloud
         run: |
-          url=$(grep -Eo 'https://[^ ]+\.run\.app' deploy.txt | head -n1 || true)
-          if [ -z "$url" ]; then echo "::error::The deploy produced no service URL; see the Deploy step."; exit 1; fi
-          echo "### VaaniSeva deployed" >> "$GITHUB_STEP_SUMMARY"
-          echo "Live URL: $APP_URL (Cloud Run URL: $url). Enter the team access code when asked." >> "$GITHUB_STEP_SUMMARY"
-          if [ "$PUBLIC" = "true" ]; then
-            for target in "$url" "$APP_URL"; do
-              for i in $(seq 1 10); do curl -sf "$target/api/health" > /dev/null && break; sleep 6; done
-              if curl -sf "$target/api/health" > /dev/null; then echo "Health check $target: OK" >> "$GITHUB_STEP_SUMMARY"
-              else echo "::error::$target/api/health is not answering"; exit 1; fi
-              code=$(curl -s -o /dev/null -w '%{http_code}' "$target/api/dashboard")
-              echo "Unauthenticated API call to $target returns HTTP $code (expected 401)" >> "$GITHUB_STEP_SUMMARY"
-              [ "$code" = "401" ] || { echo "::error::$target API is reachable without the access code"; exit 1; }
-            done
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$SHA" ]]
+          [[ "$PROJECT" == aquasense-ai-hackathon ]]
+          [[ "$TARGET" == prerelease || "$TARGET" == production ]]
+          if [[ "$TARGET" == production ]]; then
+            [[ "$APPROVED_PRODUCTION_SHA" == "$SHA" ]] || { echo "::error::Production requires explicit approval of this exact SHA after acceptance."; exit 1; }
+            suffix=prod
+          else
+            suffix=rc
           fi
+          [[ "$DEPLOY_SA" == "vaaniseva-$suffix-release@$PROJECT.iam.gserviceaccount.com" ]]
+          [[ "$WIF_PROVIDER" == "projects/756126119231/locations/global/workloadIdentityPools/vaaniseva-$suffix-release/providers/github" ]]
+          echo "IMAGE_REPO=vaaniseva-$suffix-images" >> "$GITHUB_ENV"
+          echo "### $RELEASE_TAG — $TARGET" >> "$GITHUB_STEP_SUMMARY"
+          echo "Source SHA: $SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build exact source before cloud authentication
+        run: git archive "$SHA" | docker build -t "vaaniseva-build:$SHA" -
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Publish image and resolve immutable digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          registry="$REGION-docker.pkg.dev"
+          gcloud auth configure-docker "$registry" --quiet
+          base="$registry/$PROJECT/$IMAGE_REPO/vaaniseva"
+          image_tag="$SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker tag "vaaniseva-build:$SHA" "$base:$image_tag"
+          docker push "$base:$image_tag" | tee "$RUNNER_TEMP/image-push.txt"
+          digest="$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' "$RUNNER_TEMP/image-push.txt" | tail -1)"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "IMAGE=$base@$digest" >> "$GITHUB_ENV"
+      - name: Stage revision, check health and promote
+        run: python3 scripts/release_rollout.py
+      - name: Retain deployment evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rollout-${{ needs.prepare.outputs.tag }}-${{ github.run_attempt }}
+          path: rollout-evidence.json
+          if-no-files-found: ignore
+          retention-days: 30
