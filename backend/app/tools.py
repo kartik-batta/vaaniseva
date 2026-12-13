@@ -360,7 +360,7 @@ class ToolRouter:
         self.visit_type = "hbnc" if b["type"] == "newborn" else "anc"
         if not self.identity_verified:
             return {"ok": True, "identity_verified": False, "visit_type": self.visit_type,
-                    "next_step": "Ask the ASHA to say both name and MCP card number together. Do not reveal the missing identifier."}
+                    "next_step": "Ask the ASHA to type or repeat both name and MCP card number together. Do not reveal the missing identifier."}
         return {"ok": True, "identity_verified": True,
                 "beneficiary": {k: b.get(k) for k in ("id", "name", "mcp_card", "village", "age", "type")},
                 "visit_type": self.visit_type, "previous_visits": b["visits"][:3]}

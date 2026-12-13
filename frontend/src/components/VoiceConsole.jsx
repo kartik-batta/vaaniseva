@@ -67,7 +67,10 @@ export default function VoiceConsole() {
           setChanged(new Set(e.result?.updated || []))
           setVisit(e.visit)
         }
-        push({ kind: 'tool', text: `${e.name} → ${e.result?.ok ? 'ok' : e.result?.error || 'failed'}`, ok: e.result?.ok })
+        {
+          const unverified = e.name === 'get_beneficiary_history' && !e.result?.identity_verified
+          push({ kind: 'tool', text: `${e.name} → ${unverified ? 'Identity not verified — type name and MCP together or repeat' : e.result?.ok ? 'ok' : e.result?.error || 'failed'}`, ok: e.result?.ok && !unverified })
+        }
         break
       case 'usage': setCost(e.session_cost_rs); break
       case 'playback_metric': setPlaybackMs(e.playback_queue_ms); break

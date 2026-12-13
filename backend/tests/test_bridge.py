@@ -134,3 +134,78 @@ async def test_full_visit_through_bridge(tmp_path):
     assert store.turn_metrics[-1]["ttfa_ms"] == 640
     usage_evt = [m for m in ws.sent_text if m["type"] == "usage"][0]
     assert usage_evt["session_cost_rs"] > 0
+
+
+async def test_lookup_waits_for_late_final_transcript(tmp_path):
+    store = Store(tmp_path)
+    router = ToolRouter(store, visit_id="late")
+    session = FakeSession([])
+    bridge = LiveBridge(FakeWS([]), router, store, Settings(api_key="x"), connect=lambda cfg: FakeCM(session))
+    await bridge.handle(msg(server_content=types.LiveServerContent(
+        input_transcription=types.Transcription(text="Priya Devi MCP ", finished=False))), session)
+    await bridge.handle(msg(tool_call=types.LiveServerToolCall(
+        function_calls=[fc("get_beneficiary_history", {"query":"Priya Devi MCP 4471"}, 1)])), session)
+    assert not session.tool_responses and not router.identity_verified
+    await bridge.handle(msg(server_content=types.LiveServerContent(
+        input_transcription=types.Transcription(text="4471", finished=True))), session)
+    assert session.tool_responses[0].response["identity_verified"] is True
+    assert router.identity_verified and not store.visits
+
+
+async def test_missing_final_transcript_never_verifies(tmp_path, monkeypatch):
+    import app.live_bridge as lb
+    monkeypatch.setattr(lb, "IDENTITY_TRANSCRIPT_WAIT_S", .01)
+    store = Store(tmp_path)
+    router = ToolRouter(store, visit_id="missing")
+    session = FakeSession([])
+    bridge = LiveBridge(FakeWS([]), router, store, Settings(api_key="x"), connect=lambda cfg: FakeCM(session))
+    await bridge.handle(msg(server_content=types.LiveServerContent(
+        input_transcription=types.Transcription(text="Priya Devi MCP 4471"))), session)
+    await bridge.handle(msg(tool_call=types.LiveServerToolCall(
+        function_calls=[fc("get_beneficiary_history", {"query":"Priya Devi MCP 4471"}, 1)])), session)
+    await asyncio.sleep(.05)
+    assert session.tool_responses[0].response["identity_verified"] is False
+    assert not router.identity_verified and not store.visits
+
+
+async def test_pending_lookup_does_not_cross_turn_boundary(tmp_path):
+    store = Store(tmp_path)
+    router = ToolRouter(store, visit_id="boundary")
+    session = FakeSession([])
+    bridge = LiveBridge(FakeWS([]), router, store, Settings(api_key="x"), connect=lambda cfg: FakeCM(session))
+    await bridge.handle(msg(tool_call=types.LiveServerToolCall(
+        function_calls=[fc("get_beneficiary_history", {"query":"Priya Devi MCP 4471"}, 1)])), session)
+    await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+    await bridge.handle(msg(server_content=types.LiveServerContent(
+        input_transcription=types.Transcription(text="Priya Devi MCP 4471", finished=True))), session)
+    assert len(session.tool_responses)==1
+    assert not session.tool_responses[0].response["identity_verified"]
+    assert not router.identity_verified
+
+
+async def test_late_conflicting_card_refused(tmp_path):
+    store = Store(tmp_path)
+    router = ToolRouter(store, visit_id="conflict")
+    session = FakeSession([])
+    bridge = LiveBridge(FakeWS([]), router, store, Settings(api_key="x"), connect=lambda cfg: FakeCM(session))
+    await bridge.handle(msg(server_content=types.LiveServerContent(
+        input_transcription=types.Transcription(text="Priya Devi MCP ", finished=False))), session)
+    await bridge.handle(msg(tool_call=types.LiveServerToolCall(
+        function_calls=[fc("get_beneficiary_history", {"query":"Priya Devi MCP 4471"}, 1)])), session)
+    await bridge.handle(msg(server_content=types.LiveServerContent(
+        input_transcription=types.Transcription(text="5102", finished=True))), session)
+    assert not session.tool_responses[0].response["ok"]
+    assert not router.identity_verified and not store.visits
+
+
+async def test_pending_lookup_cancellation(tmp_path):
+    store = Store(tmp_path)
+    router = ToolRouter(store, visit_id="cancel")
+    session = FakeSession([])
+    bridge = LiveBridge(FakeWS([]), router, store, Settings(api_key="x"), connect=lambda cfg: FakeCM(session))
+    await bridge.handle(msg(tool_call=types.LiveServerToolCall(
+        function_calls=[fc("get_beneficiary_history", {"query":"Priya Devi MCP 4471"}, 1)])), session)
+    await bridge.handle(msg(tool_call_cancellation=types.LiveServerToolCallCancellation(ids=["c1"])), session)
+    await bridge.handle(msg(server_content=types.LiveServerContent(
+        input_transcription=types.Transcription(text="Priya Devi MCP 4471", finished=True))), session)
+    assert not session.tool_responses and not router.identity_verified

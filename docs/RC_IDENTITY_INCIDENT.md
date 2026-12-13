@@ -1,0 +1,5 @@
+# RC identity verification incident
+
+Observed on deployed rc.1 (1afe57a): correct displayed Hindi/Hinglish name and MCP number, lookup reports ok but identity_verified false, update_visit refused. No unauthorized write observed. Actual event order/finished flag was not captured; provider-specific cause remains a hypothesis. Google Live API transcription is independent of model output ordering.
+
+Patch: wait up to one second for an explicit final input transcription on a single beneficiary lookup, without blocking the downlink reader. Refuse if missing, canceled or crossing a turn boundary; never finalize a partial transcript or defer a save/transport. Typed identity retry replaces unfinished voice evidence. UI distinguishes lookup success from verified identity. Log boolean diagnostic flags only (no identifiers). Existing strict clinical write gates unchanged. Fake SDK tests only; live exact-build acceptance required. If final transcription is never emitted, typed identity fallback may work but native voice acceptance remains failed. Do not move rc.1 or deploy production; review a separate rc.2 after merge.
