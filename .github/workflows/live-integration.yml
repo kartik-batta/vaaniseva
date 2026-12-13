@@ -69,7 +69,7 @@ jobs:
                 && 'smoke,text,audio,scenarios,browser')
             || 'text,scenarios' }}
       APP_LOCAL_DEV: "true"
-      LIVE_DIAGNOSTICS: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.suites == 'identity-probe' || github.event.inputs.suites == 'anc-probe') && 'true' || 'false' }}
+      LIVE_DIAGNOSTICS: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.suites == 'identity-probe' || github.event.inputs.suites == 'anc-probe' || github.event.inputs.profile == 'pre-release') && 'true' || 'false' }}
       STATE_BACKEND: memory
       FHIR_BACKEND: local
       TEST_SMS_ENABLED: "false"

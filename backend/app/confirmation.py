@@ -70,12 +70,25 @@ def explicit_negative_screening(text: str, visit_type: str) -> bool:
         "koi danger sign nahi", "koi danger signs nahi", "koi danger sign nahi hai",
         "koi danger signs nahi hain", "koi bhi danger sign nahi hai",
         "कोई डेंजर साइन नहीं है", "कोई डेंजर साइन नहीं", "कोई खतरे के लक्षण नहीं हैं",
+        "कोई डेंजर साइन्स नहीं हैं", "कोई डेंजर साइन नहीं हैं",
     }
     if visit_type == "hbnc":
         phrases.update({"no newborn danger signs", "baby has no danger signs",
                         "danger signs edhuvum illa", "danger signs ethuvum illai",
                         "ஆபத்து அறிகுறிகள் எதுவும் இல்லை"})
     normalized = key(text)
+    if visit_type == "hbnc":
+        # "vera" (other) is ambiguous alone. Recognize it only following a
+        # tightly scoped, affirmative feeding/measurement report.
+        newborn_report = (
+            r"baby(?:-ku| ku) (?:ezhu|\d+) naal aachu[,.;]?\s*"
+            r"weight \d+(?:\.\d+)? grams?[,.;]?\s*"
+            r"temperature \d+(?:\.\d+)?[,.;]?\s*"
+            r"breastfeeding nalla irukku[.!।]\s*"
+            r"vera danger signs? illa(?:i)?"
+        )
+        if re.fullmatch(newborn_report, normalized):
+            return True
     if normalized in phrases:
         return True
     # Accept a final explicit negative sentence only after a restricted

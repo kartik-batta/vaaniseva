@@ -576,6 +576,16 @@ class LiveBridge:
                           "error": "Final voice transcript unavailable. Ask the ASHA to check and verify both identifiers using the on-screen identity review."}
             else:
                 result = await self.router.call_live(fc.name, fc.args or {})
+            if fc.name == "save_visit" and not result.get("ok"):
+                self._diag("save_refused")
+                if self.diagnostics is not None:
+                    log.info("synthetic_save_refused %s", json.dumps({
+                        "phase": self.router.confirmation.phase,
+                        "revision_matches": self.router.confirmation.revision == self.router.revision_token(),
+                        "input_final": self.router.user_transcript_complete,
+                        "explicit_permission": self.router.user_confirmed(),
+                        "draft_complete": self.router.state()["complete"],
+                    }, sort_keys=True))
             if fc.name == "begin_readback" and result.get("ok"):
                 self._readback_event("begin")
             elif self.readback_output_revision is not None and (

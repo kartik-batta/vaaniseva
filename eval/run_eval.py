@@ -47,6 +47,7 @@ async def wait_turn(ws, timeout: float = 20.0, boundary: dict | None = None) -> 
     deadline = t0 + timeout
     first_at = None
     saw_audio = False
+    last_phase = None
     while True:
         try:
             remaining = deadline - time.perf_counter()
@@ -54,7 +55,7 @@ async def wait_turn(ws, timeout: float = 20.0, boundary: dict | None = None) -> 
                 raise asyncio.TimeoutError
             msg = await asyncio.wait_for(ws.recv(), timeout=remaining)
         except asyncio.TimeoutError:
-            return {"timeout": True, "first_audio_ms": None, "completed": False}
+            return {"timeout": True, "first_audio_ms": None, "completed": False, "phase": last_phase}
         if isinstance(msg, bytes):
             if not any(msg):
                 continue
@@ -66,12 +67,13 @@ async def wait_turn(ws, timeout: float = 20.0, boundary: dict | None = None) -> 
         evt = json.loads(msg)
         if evt["type"] == "turn_complete":
             phase = (evt.get("visit") or {}).get("confirmation_state")
+            last_phase = phase
             if not saw_audio or phase == "readback":
                 continue
             if boundary is not None:
                 sent = boundary.get("sent")
                 first_audio = round((first_at - sent) * 1000) if sent is not None and first_at is not None and first_at >= sent else None
-            return {"timeout": False, "first_audio_ms": first_audio, "completed": True,
+            return {"timeout": False, "first_audio_ms": first_audio, "completed": True, "phase": phase,
                     "early_audio": bool(boundary is not None and first_at is not None and
                                         (boundary.get("sent") is None or first_at < boundary["sent"]))}
         if evt["type"] == "error":
@@ -108,6 +110,24 @@ async def run_task(server: str, task: dict, mode: str, snr: str | None, audio_di
         if ready["type"] != "ready":
             raise RuntimeError(ready)
         for i, text in enumerate(task["turns"]):
+            # Never submit a scripted save without a verified read-back.
+            # Missing read-back fails the original case; no synthetic retry.
+            from app.confirmation import spoken_confirmation
+            if spoken_confirmation(text):
+                until = time.perf_counter() + 45
+                async with httpx.AsyncClient() as client:
+                    while True:
+                        response = await client.get(f"{server}/api/visits/{visit}")
+                        response.raise_for_status()
+                        state = response.json()
+                        if state.get("confirmation_state") == "awaiting_confirmation":
+                            break
+                        if state.get("confirmation_state") != "readback" or time.perf_counter() >= until:
+                            return await snapshot(server, task, visit, timings)
+                        try:
+                            await asyncio.wait_for(ws.recv(), timeout=.5)
+                        except asyncio.TimeoutError:
+                            pass
             boundary = {}
             reader = asyncio.create_task(wait_turn(ws, timeout=90, boundary=boundary))
             try:

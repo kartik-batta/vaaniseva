@@ -678,3 +678,31 @@ async def test_invalid_maternal_weight_cannot_be_saved(tmp_path):
     assert not (await router.call("begin_readback", {}))["ok"]
     assert not (await router.call("save_visit", {"confirmed":True}))["ok"]
     assert not store.visits
+
+
+def test_tanglish_negative_requires_complete_measurement_report():
+    from app.confirmation import explicit_negative_screening
+    for report in (
+        "Baby-ku ezhu naal aachu, weight 2400 grams, temperature 36.9, breastfeeding nalla irukku. Vera danger signs illai.",
+        "Baby ku 7 naal aachu. Weight 2400 grams, temperature 36.9, breastfeeding nalla irukku. Vera danger signs illa.",
+    ):
+        assert explicit_negative_screening(report, "hbnc")
+        assert not explicit_negative_screening(report, "anc")
+        assert not explicit_negative_screening("Convulsions. " + report, "hbnc")
+    assert not explicit_negative_screening("Vera danger signs illa", "hbnc")
+
+
+async def test_live_screening_omitted_array_can_use_explicit_final_report(tmp_path):
+    store = Store(tmp_path)
+    router = ToolRouter(store, visit_id="explicit-screening")
+    assert (await router.review_identity("Lakshmi MCP 7730", router.revision_token()))["ok"]
+    report = "Baby ku 7 naal aachu. Weight 2400 grams, temperature 36.9, breastfeeding nalla irukku. Vera danger signs illa."
+    fields = {"newborn_age_days":7,"newborn_weight_g":2400,"temperature_c":36.9,"breastfeeding_ok":True}
+    router.on_user_text(report, final=False)
+    await router.call_live("update_visit", fields)
+    assert router.state()["screening_status"] == "unknown"
+    router.on_turn_complete()
+    router.on_user_text(report)
+    result = await router.call_live("update_visit", fields)
+    assert result["complete"] and router.draft["newborn_danger_signs"] == []
+    assert not store.visits

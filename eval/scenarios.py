@@ -171,7 +171,7 @@ async def barge_in(server: str, audio: Path) -> dict[str, Any]:
         await conv.settle()
         t_sent = time.perf_counter()
         await conv.say_wav(task / "1.wav")
-        t_speaking = await conv.wait_for(lambda e: e["type"] == "audio", 20, since=t_sent)
+        t_speaking = await conv.wait_for(lambda e: e["type"] == "audio" and e.get("nonzero"), 20, since=t_sent)
         if t_speaking is None:
             return {"ok": False, "why": "agent never replied to the visit details"}
         await asyncio.sleep(0.6)
@@ -179,7 +179,7 @@ async def barge_in(server: str, audio: Path) -> dict[str, Any]:
         talk = asyncio.create_task(conv.say_wav(task / "2.wav"))
         t_int = await conv.wait_for(lambda e: e["type"] == "interrupted", 10, since=t_cut)
         await talk
-        await conv.settle(quiet_s=4)
+        await conv.settle(quiet_s=4, since=t_cut)
         st = await conv.state()
         trace, said = await tool_trace(server, conv.visit), transcript(conv)
     bp = (st.get("draft") or {}).get("bp_systolic")

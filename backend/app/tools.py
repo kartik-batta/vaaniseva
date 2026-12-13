@@ -273,6 +273,18 @@ class ToolRouter:
                 withheld = []
                 if name == "update_visit" and self.identity_verified:
                     key = "danger_signs" if self.visit_type == "anc" else "newborn_danger_signs"
+                    negative_evidence = (
+                        self.identity_input_complete and not self.identity_overflow
+                        and explicit_negative_screening(self.identity_turn, self.visit_type)
+                        and not self.draft.get(key)
+                    )
+                    # Complete an unknown screen from a final explicit report
+                    # even if the model omitted the array. Never clear signs.
+                    if (key not in fields and self.draft.get(key) is None
+                            and negative_evidence
+                            and not ({"danger_signs", "newborn_danger_signs"} & fields.keys())
+                            and fields.get("breastfeeding_ok") is not False):
+                        fields[key] = []
                     if fields.get(key) == [] and not (
                         self.identity_input_complete and not self.identity_overflow
                         and explicit_negative_screening(self.identity_turn, self.visit_type)
