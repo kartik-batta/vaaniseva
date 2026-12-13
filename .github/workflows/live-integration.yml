@@ -282,6 +282,8 @@ jobs:
           python eval/report.py >> "$GITHUB_STEP_SUMMARY"
           echo "---- server log (last 60 lines, redacted and scanned) ----"
           tail -n 60 server.log
+          echo "---- redacted synthetic lifecycle summaries ----"
+          grep -E 'synthetic_(live_diagnostics|save_refused)|ambiguous_input_transcription' server.log | tail -n 200 || true
           echo '<details><summary>Server log (last 80 lines, redacted)</summary>' >> "$GITHUB_STEP_SUMMARY"
           echo '' >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
           tail -n 80 server.log >> "$GITHUB_STEP_SUMMARY"

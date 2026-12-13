@@ -25,6 +25,7 @@ CUSTOM_VOCABULARY = [
     "Rampur", "Sonpur", "Thiruvallur", "PMSMA", "Janani Suraksha Yojana", "calcium", "albendazole",
     # Tamil / Tanglish newborn-care words
     "paal", "kaichal", "valippu", "moochu", "manjal kaamalai", "thoppul", "kuzhandhai", "aamaa", "sari",
+    "save pannunga", "danger signs edhuvum illa", "weight", "wazan", "kilo", "saath", "saat", "sattar", "chhappan",
 ]
 
 LIVE_LANGUAGES = {"hi-IN", "en-IN", "ta-IN", "te-IN", "mr-IN", "bn-IN", "kn-IN", "ml-IN", "gu-IN"}

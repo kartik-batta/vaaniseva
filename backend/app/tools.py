@@ -574,6 +574,10 @@ class ToolRouter:
         return "; ".join(f["message"] for f in flags if f["severity"] in {"high", "emergency"})
 
     async def _t_book_referral(self, facility: str, urgency: str, reason: str) -> dict[str, Any]:
+        # Closed aliases for equivalent tool values; no inferred urgency.
+        if isinstance(urgency, str):
+            urgency = {"within 24h": "within_24h", "within 24 h": "within_24h",
+                       "within 24 hours": "within_24h"}.get(urgency.strip().casefold(), urgency)
         if (err := self._require_saved()):
             return err
         risk = self.saved_visit["risk_level"]

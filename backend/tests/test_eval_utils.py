@@ -53,3 +53,51 @@ async def test_wait_turn_ignores_tool_only_and_pending_readback():
             return next(self.events)
     result = await run_eval.wait_turn(WS(), timeout=1)
     assert result["completed"] and result["first_audio_ms"] is not None
+
+
+async def test_wait_turn_rejects_early_audio_timing():
+    import json
+    import time
+    class WS:
+        def __init__(self):
+            self.events = iter([b"\x01\x00", json.dumps({"type":"turn_complete"})])
+        async def recv(self):
+            return next(self.events)
+    result = await run_eval.wait_turn(WS(), timeout=1,
+                                      boundary={"sent":time.perf_counter()+60})
+    assert result["completed"] and result["early_audio"]
+    assert result["first_audio_ms"] is None
+
+
+async def test_stream_wav_explicit_end(tmp_path, monkeypatch):
+    import json
+    import soundfile as sf
+    import asyncio
+    path = tmp_path / "clip.wav"
+    sf.write(path, np.ones(320, dtype=np.int16), 16000)
+    class WS:
+        def __init__(self):
+            self.sent = []
+        async def send(self, value):
+            self.sent.append(value)
+    async def no_sleep(_):
+        pass
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    ws = WS()
+    await run_eval.stream_wav(ws, path, {})
+    assert isinstance(ws.sent[0], bytes)
+    assert json.loads(ws.sent[-1]) == {"type":"audio_end"}
+    assert len(ws.sent) == 42
+
+
+def test_fhir_grader_rejects_wrong_persisted_measurements():
+    from app.fhir import build_visit_bundle
+    draft = {"bp_systolic":150,"bp_diastolic":100,"weight_kg":56,"hb_g_dl":7.2}
+    state = {"beneficiary":{"id":"ben-test"},"draft":draft,"risk_flags":[]}
+    bundle = build_visit_bundle({"id":"ben-test"},draft,"anc",[],"asha-test")
+    assert not run_eval.check_fhir(bundle,state)
+    for entry in bundle["entry"]:
+        r = entry["resource"]
+        if r.get("component"):
+            r["component"][0]["valueQuantity"]["value"] = 140
+    assert any("bp_systolic" in reason for reason in run_eval.check_fhir(bundle,state))

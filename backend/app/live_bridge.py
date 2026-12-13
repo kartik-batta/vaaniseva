@@ -122,6 +122,7 @@ class LiveBridge:
         self.cost = CostMeter(settings)
         self.turn = 0
         self.turn_started_audio = False
+        self.audio_during_agent_output = False
         self.resume_handle: str | None = None
         self.expose_resume = True
         self.send_lock = asyncio.Lock()
@@ -264,6 +265,8 @@ class LiveBridge:
                 async with self.event_lock:
                     if any(msg["bytes"]):
                         self.readback_completion_seen = False
+                        if self.turn_started_audio:
+                            self.audio_during_agent_output = True
                         if not self.typed_turn:
                             self.input_lifecycle.audio()
                     await session.send_realtime_input(audio=types.Blob(data=msg["bytes"], mime_type=INPUT_MIME))
@@ -293,8 +296,9 @@ class LiveBridge:
                         await self.send_json({"type": "identity_review_result", "result": result,
                                               "visit": self.router.state()})
                 elif kind == "audio_end":
-                    await session.send_realtime_input(audio_stream_end=True)
-                    self._diag("audio_end_forwarded")
+                    async with self.event_lock:
+                        await session.send_realtime_input(audio_stream_end=True)
+                        self._diag("audio_end_forwarded")
                 elif kind == "probe_snapshot" and self.diagnostics is not None:
                     async with self.event_lock:
                         counts = dict(self.diagnostics)
@@ -454,7 +458,8 @@ class LiveBridge:
                             self._diag("provider_nonzero_audio_parts")
                         first_readback_audio = (self.router.confirmation.phase == "readback"
                                                 and not self.router.confirmation.audio_seen)
-                        if any(part.inline_data.data):
+                        if (any(part.inline_data.data)
+                                and (part.inline_data.mime_type or "").startswith("audio/")):
                             self.router.on_agent_audio()
                         if first_readback_audio and self.router.confirmation.audio_seen:
                             self._readback_event("first_audio")
@@ -470,6 +475,14 @@ class LiveBridge:
                     self._readback_event("interrupted")
                 self.router.invalidate_input()
                 self.input_lifecycle.reset()
+                self.typed_turn = False
+                # The interruption belongs to the old agent response. Audio
+                # already forwarded during that response may be the new user
+                # utterance; retain only that fresh-audio marker, never consent.
+                if self.audio_during_agent_output:
+                    self.input_lifecycle.audio()
+                    self._diag("barge_in_fresh_audio_retained")
+                self.audio_during_agent_output = False
                 self.turn_started_audio = False
                 await self.send_json({"type": "interrupted", "visit": self.router.state()})
             # Gemini 3.8 may emit the tool-only turn boundary before the
@@ -528,6 +541,7 @@ class LiveBridge:
                     self._diag("readback_permission_revoked")
                 self.input_lifecycle.reset()
                 self.typed_turn = False
+                self.audio_during_agent_output = False
                 self.turn_started_audio = False
                 await self.send_json({"type": "turn_complete", "turn": self.turn, "visit": self.router.state()})
 

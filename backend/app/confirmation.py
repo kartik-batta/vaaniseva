@@ -43,15 +43,32 @@ def identity_conflict(beneficiary: dict, query: str, observed: str) -> bool:
     return any(number != expected for number in query_numbers + spoken_cards)
 
 
+def permission_key(text: str) -> str:
+    """Exact command comparison, preserving Indic vowel/negation marks."""
+    value = unicodedata.normalize("NFKC", str(text)).casefold()
+    if any(ch in value for ch in ("?", "？", "؟")):
+        return ""
+    # Punctuation separates words, not letters or combining marks.
+    return " ".join("".join(
+        ch if unicodedata.category(ch)[0] in {"L", "M", "N"} else " "
+        for ch in value
+    ).split())
+
+
 def spoken_confirmation(text: str) -> bool:
-    # Deliberately require an explicit save command, not isolated yes/okay/haan.
-    q = normalize(text)
-    return q in {
-        "confirm save", "yes save", "yes save it", "haan save karo", "han save karo",
-        "haan sahi hai save karo", "haan sab sahi hai save karo", "theek hai save karo", "haan theek hai save karo",
-        normalize("हाँ सेव करो"), normalize("हां सेव करो"), normalize("हाँ सही है सेव करो"),
-        "aamaa save pannunga", "aama save pannunga", "aamaa sari save pannunga",
-        "sari save pannunga", normalize("ஆமாம் சேவ் பண்ணுங்க"), normalize("சரி சேவ் பண்ணுங்க"),
+    # Exact explicit commands only; no substring or fuzzy matching.
+    return permission_key(text) in {
+        permission_key(command) for command in (
+            "confirm save", "yes save", "yes save it", "haan save karo", "han save karo",
+            "haan sahi hai save karo", "haan sab sahi hai save karo", "theek hai save karo",
+            "haan theek hai save karo", "haan thik hai save karo", "han sahi hai save karo",
+            "हाँ सेव करो", "हां सेव करो", "हाँ सही है सेव करो", "हां सही है सेव करो",
+            "हाँ ठीक है सेव करो", "हां ठीक है सेव करो",
+            "हाँ सेव कर दो", "हाँ सही है सेव कर दो",
+            "aamaa save pannunga", "aama save pannunga", "aamaa sari save pannunga",
+            "aama sari save pannunga", "sari save pannunga",
+            "ஆமாம் சேவ் பண்ணுங்க", "சரி சேவ் பண்ணுங்க", "ஆமாம் சரி சேவ் பண்ணுங்க",
+        )
     }
 
 

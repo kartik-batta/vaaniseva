@@ -98,6 +98,7 @@ async def stream_wav(ws, path: Path, boundary: dict | None = None) -> None:
     for _ in range(40):  # 800 ms trailing silence so server VAD ends the turn
         await ws.send(silence)
         await asyncio.sleep(0.02)
+    await ws.send(json.dumps({"type": "audio_end"}))
 
 
 async def run_task(server: str, task: dict, mode: str, snr: str | None, audio_dir: Path = HERE / "audio", visit: str | None = None) -> dict:
@@ -138,6 +139,8 @@ async def run_task(server: str, task: dict, mode: str, snr: str | None, audio_di
                     suffix = f"_snr{snr}" if snr else ""
                     await stream_wav(ws, audio_dir / task["id"] / f"{i}{suffix}.wav", boundary)
                 timings.append(await reader)
+                if not timings[-1]["completed"]:
+                    return await snapshot(server, task, visit, timings)
             finally:
                 if not reader.done():
                     reader.cancel()
@@ -196,13 +199,37 @@ def check_fhir(bundle: dict | None, state: dict) -> list[str]:
         if r.get("subject", {}).get("reference") != f"Patient/{ben}":
             why.append(f"{r['resourceType']} not linked to Patient/{ben}")
             break
-    codes = {c.get("code") for r in resources for c in r.get("code", {}).get("coding", [])}
     draft = state.get("draft") or {}
-    if draft.get("bp_systolic") is not None and "85354-9" not in codes:
-        why.append("blood pressure Observation (LOINC 85354-9) missing")
+    observations = [r for r in resources if r["resourceType"] == "Observation"]
+
+    def has_code(resource, code):
+        return any(c.get("system") == "http://loinc.org" and c.get("code") == code
+                   for c in resource.get("code", {}).get("coding", []))
+
+    def check_quantity(slot, matches, unit):
+        if draft.get(slot) is None:
+            return
+        if len(matches) != 1:
+            why.append(f"{slot} expected exactly one FHIR observation/component")
+            return
+        q = matches[0].get("valueQuantity", {})
+        value = q.get("value")
+        if (type(value) not in (int, float) or not math.isfinite(value)
+                or abs(value - draft[slot]) > 0.05
+                or q.get("code") != unit or q.get("system") != "http://unitsofmeasure.org"):
+            why.append(f"{slot} persisted FHIR value/unit mismatch")
+
+    if draft.get("bp_systolic") is not None:
+        panels = [r for r in observations if has_code(r, "85354-9")]
+        if len(panels) != 1:
+            why.append("expected exactly one blood pressure FHIR panel")
+        components = [c for r in panels for c in r.get("component", [])]
+        check_quantity("bp_systolic", [c for c in components if has_code(c, "8480-6")], "mm[Hg]")
+        check_quantity("bp_diastolic", [c for c in components if has_code(c, "8462-4")], "mm[Hg]")
+    from app.fhir import LOINC_CODES
     for slot, code in FHIR_CODES.items():
-        if draft.get(slot) is not None and code not in codes:
-            why.append(f"{slot} Observation (LOINC {code}) missing")
+        if draft.get(slot) is not None:
+            check_quantity(slot, [r for r in observations if has_code(r, code)], LOINC_CODES[slot][2])
     if kinds.count("Condition") != len(state.get("risk_flags") or []):
         why.append(f"{kinds.count('Condition')} Conditions for {len(state.get('risk_flags') or [])} risk flags")
     return why
@@ -342,7 +369,7 @@ async def main() -> None:
                     response.raise_for_status()
                 out = await run_task(a.server, t, a.mode, a.snr, Path(a.audio_dir), visit)
                 ok, why = grade(t, out)
-                ttfa = [x["first_audio_ms"] for x in out["timings"] if x.get("first_audio_ms") is not None]
+                ttfa = [x["first_audio_ms"] for x in out["timings"] if x.get("completed") and not x.get("early_audio") and x.get("first_audio_ms") is not None]
                 if len(ttfa) != len(t["turns"]):
                     ok = False
                     why.append("missing completed user-turn audio timing")

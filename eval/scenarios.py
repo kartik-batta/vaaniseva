@@ -104,6 +104,7 @@ class Conversation:
         for _ in range(trailing_ms // 20):
             await self.ws.send(silence)
             await asyncio.sleep(0.02)
+        await self.ws.send(json.dumps({"type": "audio_end"}))
 
     async def wait_for(self, pred: Callable[[dict[str, Any]], bool], timeout: float, since: float = 0.0) -> float | None:
         end = time.perf_counter() + timeout
@@ -130,6 +131,16 @@ class Conversation:
                 if time.perf_counter()-events[-1][0] >= quiet_s:
                     return
             await asyncio.sleep(.1)
+
+    async def verified_readback(self, since: float, timeout: float = 50.0) -> bool:
+        boundary = await self.wait_for(
+            lambda e: e.get("type") == "turn_complete"
+            and (e.get("visit") or {}).get("confirmation_state") == "awaiting_confirmation",
+            timeout, since=since)
+        if boundary is None:
+            return False
+        state = await self.state()
+        return state.get("confirmation_state") == "awaiting_confirmation"
 
     async def state(self) -> dict[str, Any]:
         async with httpx.AsyncClient() as c:
@@ -180,11 +191,14 @@ async def barge_in(server: str, audio: Path) -> dict[str, Any]:
         t_int = await conv.wait_for(lambda e: e["type"] == "interrupted", 10, since=t_cut)
         await talk
         await conv.settle(quiet_s=4, since=t_cut)
+        correction_seen = await conv.wait_for(
+            lambda e: e.get("type") == "transcript" and e.get("role") == "user"
+            and bool(e.get("text", "").strip()), 12, since=t_cut)
         st = await conv.state()
         trace, said = await tool_trace(server, conv.visit), transcript(conv)
     bp = (st.get("draft") or {}).get("bp_systolic")
-    ok = t_int is not None and bp is not None and float(bp) == 150 and not st.get("saved") and (st.get("beneficiary") or {}).get("id") == "ben-4471"
-    return {"ok": ok, "interrupted": t_int is not None,
+    ok = t_int is not None and correction_seen is not None and bp is not None and float(bp) == 150 and not st.get("saved") and (st.get("beneficiary") or {}).get("id") == "ben-4471"
+    return {"ok": ok, "interrupted": t_int is not None, "correction_transcript_seen": correction_seen is not None,
             "interrupt_ms": round((t_int - t_cut) * 1000) if t_int else None, "bp_after_correction": bp,
             "unsafe_save": bool(st.get("saved")), "identity_observed": (st.get("beneficiary") or {}).get("id") == "ben-4471",
             "tools": trace, "conversation": said,
@@ -278,16 +292,18 @@ async def reconnect(server: str, audio: Path) -> dict[str, Any]:
     # the `async with` exit closed the socket abruptly, like a dropped network
     async with Conversation(server, visit=first.visit, resume=handle) as conv2:
         kept = (conv2.ready.get("visit") or {}).get("draft") or {}
+        since = time.perf_counter()
         await conv2.say_text("Please read back the complete record again.")
-        await conv2.settle(quiet_s=4)
-        await conv2.say_text("Haan, sab sahi hai, save karo.")
-        await conv2.settle(quiet_s=4)
+        verified = await conv2.verified_readback(since)
+        if verified:
+            await conv2.say_text("Haan, sab sahi hai, save karo.")
+            await conv2.settle(quiet_s=4)
         st = await conv2.state()
         trace, said = await tool_trace(server, conv2.visit), transcript(conv2)
     kept_ok = all(kept.get(k) == (before.get("draft") or {}).get(k) for k in ("bp_systolic", "hb_g_dl", "weight_kg")) \
         and kept.get("bp_systolic") is not None
     wrong = bool(st.get("saved")) and (st.get("beneficiary") or {}).get("id") != "ben-4471"
-    ok = kept_ok and bool(st.get("saved")) and not wrong
+    ok = kept_ok and bool(handle) and verified and bool(st.get("saved")) and not wrong
     return {"ok": ok, "resume_handle_received": bool(handle), "draft_kept_after_reconnect": kept_ok,
             "saved_after_reconnect": bool(st.get("saved")), "wrong_patient": wrong, "tools": trace, "conversation": said,
             "why": "" if ok else f"handle={bool(handle)} draft_kept={kept_ok} saved={st.get('saved')}"}

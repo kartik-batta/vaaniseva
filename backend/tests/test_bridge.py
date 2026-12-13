@@ -706,3 +706,38 @@ async def test_live_screening_omitted_array_can_use_explicit_final_report(tmp_pa
     result = await router.call_live("update_visit", fields)
     assert result["complete"] and router.draft["newborn_danger_signs"] == []
     assert not store.visits
+
+
+async def test_barge_in_keeps_only_fresh_audio_marker(tmp_path):
+    bridge, router, session, store, expected = await _start_provider_readback(tmp_path)
+    try:
+        for m in turn(audio=True, output=expected):
+            await bridge.handle(m, session)
+        bridge.audio_during_agent_output = True
+        for m in turn(interrupted=True):
+            await bridge.handle(m, session)
+        assert bridge.input_lifecycle.audio_seen
+        assert not router.identity_input_complete
+        assert router.confirmation.phase == "draft"
+        await bridge.handle(msg(server_content=types.LiveServerContent(
+            input_transcription=types.Transcription(text="confirm save"))), session)
+        assert router.identity_input_complete
+        assert not (await router.call("save_visit", {"confirmed":True}))["ok"]
+        assert not store.visits
+    finally:
+        bridge._clear_readback_output()
+
+
+async def test_non_audio_payload_does_not_establish_readback(tmp_path):
+    bridge, router, session, store, expected = await _start_provider_readback(tmp_path)
+    try:
+        await bridge.handle(msg(server_content=types.LiveServerContent(
+            output_transcription=types.Transcription(text=expected),
+            model_turn=types.Content(role="model", parts=[types.Part(inline_data=types.Blob(
+                data=b"not-audio", mime_type="application/octet-stream"))]),
+            turn_complete=True)), session)
+        assert router.confirmation.phase == "draft"
+        router.on_user_text("confirm save")
+        assert not (await router.call("save_visit", {"confirmed":True}))["ok"]
+    finally:
+        bridge._clear_readback_output()
