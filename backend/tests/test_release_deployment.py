@@ -108,3 +108,53 @@ def test_smoke_checks_sha_and_401():
         smoke("https://fixture","c"*40,request=request,sleep=lambda x:None)
     with pytest.raises(ValueError):
         active_revision({"status":{"traffic":[{"percent":50,"revisionName":"x"},{"percent":50,"revisionName":"y"}]}})
+
+
+from release_rollout import verify_staged_image, revision_digests
+from verify_release_manifest import validate_manifest
+
+@pytest.mark.parametrize("status",[
+    {"imageDigest": DIGEST},
+    {"imageDigest": IMAGE},
+    {"containerStatuses":[{"name":"app","imageDigest":IMAGE}]},
+    {"imageDigest":DIGEST,"containerStatuses":[{"imageDigest":IMAGE}]},
+])
+def test_resolved_digest_shapes(status):
+    evidence={}
+    assert verify_staged_image({"status":status},IMAGE,evidence) in (DIGEST,IMAGE)
+    assert evidence["expected_digest"]==DIGEST
+
+@pytest.mark.parametrize("status",[
+    {},
+    {"imageDigest":"sha256:"+"c"*64},
+    {"imageDigest":"invalid"+DIGEST},
+    {"imageDigest":DIGEST,"containerStatuses":[{"imageDigest":"sha256:"+"c"*64}]},
+    {"containerStatuses":[{"imageDigest":DIGEST},{"imageDigest":DIGEST}]},
+])
+def test_missing_conflicting_or_wrong_digest_fails_closed(status):
+    evidence={}
+    with pytest.raises((RuntimeError,ValueError)):
+        verify_staged_image({"status":status,"spec":{"containers":[{"image":IMAGE}]}},IMAGE,evidence)
+    assert evidence["expected_digest"]==DIGEST
+    assert "observed_image_digest" in evidence
+
+def test_mismatch_does_not_promote_and_records_actual_revision():
+    class Mismatch(Cloud):
+        def __call__(self,*args):
+            if args[:4]==("run","revisions","describe","new"):
+                return json.dumps({"status":{"imageDigest":"sha256:"+"d"*64}})
+            return super().__call__(*args)
+    c=Mismatch()
+    e={}
+    with pytest.raises(RuntimeError,match="Staged image digest mismatch"):
+        execute(c,lambda *args:pytest.fail("Unexpected smoke or promotion"),e)
+    assert c.live=="old"
+    assert e["new_revision"]=="new" and e["state"]=="staged_unverified"
+    assert e["observed_image_digest"]=="sha256:"+"d"*64
+
+def test_manifest_rejects_indexes():
+    for media in ("application/vnd.oci.image.manifest.v1+json","application/vnd.docker.distribution.manifest.v2+json"):
+        assert validate_manifest({"schemaVersion":2,"mediaType":media,"config":{},"layers":[{}]})==media
+    for media in ("application/vnd.oci.image.index.v1+json","application/vnd.docker.distribution.manifest.list.v2+json"):
+        with pytest.raises(ValueError):
+            validate_manifest({"schemaVersion":2,"mediaType":media,"manifests":[{}]})

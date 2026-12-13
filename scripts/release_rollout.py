@@ -22,6 +22,44 @@ def active_revision(service):
     return live[0]["revisionName"]
 
 
+def digest_value(value):
+    """Cloud Run may report a bare digest or a fully qualified image reference."""
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"(?:[^@\s]+@)?(sha256:[a-f0-9]{64})", value)
+    return match.group(1) if match else None
+
+
+def revision_digests(revision):
+    """Collect only resolved image digests, never substitute a requested spec image."""
+    status = revision.get("status") or {}
+    observed = []
+    if status.get("imageDigest"):
+        observed.append(status["imageDigest"])
+    containers = status.get("containerStatuses") or []
+    if len(containers) > 1:
+        raise ValueError("Unexpected multi-container revision")
+    if containers and containers[0].get("imageDigest"):
+        observed.append(containers[0]["imageDigest"])
+    if not observed or any(digest_value(x) is None for x in observed):
+        raise ValueError("Resolved revision image digest unavailable or malformed")
+    if len({digest_value(x) for x in observed}) != 1:
+        raise ValueError("Conflicting resolved revision image digests")
+    return observed
+
+
+def verify_staged_image(revision, image, evidence):
+    status = revision.get("status") or {}
+    expected = digest_value(image)
+    evidence.update(expected_digest=expected,
+                    observed_image_digest=status.get("imageDigest"),
+                    observed_container_digests=[x.get("imageDigest") for x in status.get("containerStatuses") or []])
+    observed = revision_digests(revision)
+    if digest_value(observed[0]) != expected:
+        raise RuntimeError(f"Staged image digest mismatch: expected {expected}, observed {digest_value(observed[0])}")
+    return observed[0]
+
+
 def http(url):
     try:
         with urllib.request.urlopen(url, timeout=10) as r:
@@ -63,9 +101,7 @@ def rollout(target, project, region, sha, image, route, *, run=gcloud, check=smo
     e = evidence if evidence is not None else {}
     before = describe()
     previous = active_revision(before)
-    old_digest = revision_info(previous)["status"].get("imageDigest")
-    if not old_digest:
-        raise ValueError("Previous revision digest unavailable")
+    old_digest = revision_digests(revision_info(previous))[0]
     url = before["status"]["url"]
     e.update(target=target, service=service, source_sha=sha, image=image, previous_revision=previous,
              previous_image_digest=old_digest, url=url, state="staging")
@@ -80,10 +116,9 @@ def rollout(target, project, region, sha, image, route, *, run=gcloud, check=smo
     if len(matches) != 1 or not matches[0].get("url") or not matches[0].get("revisionName"):
         raise RuntimeError("Staged revision route unavailable")
     new = matches[0]["revisionName"]
-    digest = revision_info(new)["status"].get("imageDigest", "")
-    if not digest.endswith(image.split("@")[-1]):
-        raise RuntimeError("Staged image digest mismatch")
-    e.update(new_revision=new, new_image_digest=digest, staged_url=matches[0]["url"], state="staged")
+    e.update(new_revision=new, staged_url=matches[0]["url"], state="staged_unverified")
+    digest = verify_staged_image(revision_info(new), image, e)
+    e.update(new_image_digest=digest, state="staged")
     check(matches[0]["url"], sha)
     if active_revision(describe()) != previous:
         raise RuntimeError("Traffic changed during smoke check; stop")
@@ -116,7 +151,7 @@ if __name__ == "__main__":
         rollout(os.environ["TARGET"], os.environ["PROJECT"], os.environ["REGION"], os.environ["SHA"],
                 os.environ["IMAGE"], f"rc-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}", evidence=evidence)
     finally:
-        if evidence.get("state") in {"staging", "staged", "promotion_failed", "rolled_back_traffic"}:
+        if evidence.get("state") in {"staging", "staged_unverified", "staged", "promotion_failed", "rolled_back_traffic"}:
             # Failed staged routes must not remain directly reachable if cleanup is possible.
             try:
                 gcloud("run", "services", "update-traffic", evidence["service"],

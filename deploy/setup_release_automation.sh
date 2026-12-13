@@ -10,6 +10,8 @@ NUMBER=756126119231
 REPO=kartik-batta/vaaniseva
 REPO_ID=1483320661
 OWNER_ID=42069538
+# Immutable subject format verified by the RC.2 federation retry.
+SUBJECT="repo:kartik-batta@$OWNER_ID/vaaniseva@$REPO_ID:environment:$TARGET"
 if [[ "$TARGET" == prerelease ]]; then
   SUFFIX=rc
   SERVICE=vaaniseva-rc
@@ -30,7 +32,7 @@ if [[ "$TARGET" == prerelease ]]; then
 fi
 # A new pool avoids modifying the old main-only provider.
 # Strict numeric repository/owner identity, exact workflow, environment subject, and event/ref.
-CONDITION="assertion.repository_id=='$REPO_ID' && assertion.repository_owner_id=='$OWNER_ID' && assertion.sub=='repo:$REPO:environment:$TARGET' && assertion.workflow_ref=='$REPO/.github/workflows/deploy.yml@'+assertion.ref && ((assertion.event_name=='release' && assertion.ref.matches('$TAG_PATTERN')) || (assertion.event_name=='workflow_dispatch' && assertion.ref=='refs/heads/main'))"
+CONDITION="assertion.repository_id=='$REPO_ID' && assertion.repository_owner_id=='$OWNER_ID' && assertion.sub=='$SUBJECT' && assertion.workflow_ref=='$REPO/.github/workflows/deploy.yml@'+assertion.ref && ((assertion.event_name=='release' && assertion.ref.matches('$TAG_PATTERN')) || (assertion.event_name=='workflow_dispatch' && assertion.ref=='refs/heads/main'))"
 gcloud iam service-accounts describe "$DEPLOY_SA" --project="$PROJECT" >/dev/null 2>&1 ||
   gcloud iam service-accounts create "$POOL" --project="$PROJECT" --display-name="VaaniSeva $TARGET release deployer"
 gcloud artifacts repositories describe "$IMAGE_REPO" --project="$PROJECT" --location="$REGION" >/dev/null 2>&1 ||
@@ -50,7 +52,7 @@ else
     --attribute-mapping=google.subject=assertion.sub --attribute-condition="$CONDITION"
 fi
 gcloud iam service-accounts add-iam-policy-binding "$DEPLOY_SA" --project="$PROJECT" \
-  --member="principal://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/$POOL/subject/repo:$REPO:environment:$TARGET" \
+  --member="principal://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/$POOL/subject/$SUBJECT" \
   --role=roles/iam.workloadIdentityUser >/dev/null
 gcloud run services add-iam-policy-binding "$SERVICE" --project="$PROJECT" --region="$REGION" \
   --member="serviceAccount:$DEPLOY_SA" --role=roles/run.developer >/dev/null
