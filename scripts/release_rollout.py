@@ -116,5 +116,13 @@ if __name__ == "__main__":
         rollout(os.environ["TARGET"], os.environ["PROJECT"], os.environ["REGION"], os.environ["SHA"],
                 os.environ["IMAGE"], f"rc-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}", evidence=evidence)
     finally:
+        if evidence.get("state") in {"staging", "staged", "promotion_failed", "rolled_back_traffic"}:
+            # Failed staged routes must not remain directly reachable if cleanup is possible.
+            try:
+                gcloud("run", "services", "update-traffic", evidence["service"],
+                       "--project", os.environ["PROJECT"], "--region", os.environ["REGION"],
+                       "--remove-tags", f"rc-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}")
+            except Exception:
+                evidence["tag_cleanup_pending"] = True
         Path("rollout-evidence.json").write_text(json.dumps(evidence, indent=2))
         print(json.dumps(evidence, indent=2))

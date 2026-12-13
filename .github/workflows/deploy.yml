@@ -89,8 +89,9 @@ jobs:
           registry="$REGION-docker.pkg.dev"
           gcloud auth configure-docker "$registry" --quiet
           base="$registry/$PROJECT/$IMAGE_REPO/vaaniseva"
-          docker tag "vaaniseva-build:$SHA" "$base:$SHA"
-          docker push "$base:$SHA" | tee "$RUNNER_TEMP/image-push.txt"
+          image_tag="$SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker tag "vaaniseva-build:$SHA" "$base:$image_tag"
+          docker push "$base:$image_tag" | tee "$RUNNER_TEMP/image-push.txt"
           digest="$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' "$RUNNER_TEMP/image-push.txt" | tail -1)"
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
           echo "IMAGE=$base@$digest" >> "$GITHUB_ENV"
