@@ -22,6 +22,9 @@ def fixture(tag="v0.2.0-rc.2"):
         f"{root}/actions/workflows/ci.yml/runs?head_sha={SHA}&branch=main&event=push&per_page=30":
             {"workflow_runs":[{"id":1,"head_sha":SHA,"head_branch":"main","event":"push","status":"completed","conclusion":"success"}]},
         f"{root}/actions/runs/1/jobs?per_page=100":{"jobs":[{"name":n,"status":"completed","conclusion":"success"} for n in ("backend","frontend","secret-scan")]},
+        f"{root}/actions/workflows/live-integration.yml/runs?head_sha={SHA}&branch=main&event=workflow_dispatch&per_page=30":
+            {"workflow_runs":[{"id":2,"head_sha":SHA,"head_branch":"main","event":"workflow_dispatch","status":"completed","conclusion":"success"}]},
+        f"{root}/actions/runs/2/jobs?per_page=100":{"jobs":[{"name":"prerelease-acceptance","status":"completed","conclusion":"success"}]},
     }
 
 def test_release_routes_and_exact_ci():
@@ -34,7 +37,7 @@ def test_release_routes_and_exact_ci():
 def test_release_rejects_unsafe_plan(failure):
     tag="v0.2.0-rc.2"
     d=fixture(tag)
-    release,ref,branch,runs,jobs=d.values()
+    release,ref,branch,runs,jobs,*_=d.values()
     event_sha=SHA
     if failure=="draft": release["draft"]=True
     if failure=="type": release["prerelease"]=False
@@ -158,3 +161,17 @@ def test_manifest_rejects_indexes():
     for media in ("application/vnd.oci.image.index.v1+json","application/vnd.docker.distribution.manifest.list.v2+json"):
         with pytest.raises(ValueError):
             validate_manifest({"schemaVersion":2,"mediaType":media,"manifests":[{}]})
+
+
+@pytest.mark.parametrize("failure",["absent","wrong_sha","quick_only","failed","running"])
+def test_no_deployment_without_exact_live_acceptance(failure):
+    tag="v0.2.0-rc.4"
+    d=fixture(tag)
+    live_runs,live_jobs=list(d.values())[-2:]
+    if failure=="absent": live_runs["workflow_runs"]=[]
+    elif failure=="wrong_sha": live_runs["workflow_runs"][0]["head_sha"]="d"*40
+    elif failure=="quick_only": live_jobs["jobs"][0]["conclusion"]="skipped"
+    elif failure=="failed": live_runs["workflow_runs"][0]["conclusion"]="failure"
+    else: live_runs["workflow_runs"][0]["status"]="in_progress"
+    with pytest.raises(ValueError,match="acceptance"):
+        plan(tag,d.__getitem__,event="release",event_sha=SHA)

@@ -47,7 +47,23 @@ def plan(tag, fetch, *, event, event_sha=None):
     jobs = fetch(f"{root}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
     if not REQUIRED_JOBS <= {j["name"] for j in jobs if j["status"] == "completed" and j["conclusion"] == "success"}:
         raise ValueError("Required CI jobs did not pass")
-    return {"sha": sha, "tag": tag, "target": "prerelease" if prerelease else "production", "ci_run": run["id"]}
+    # Ordinary quick/full or skipped push runs never qualify.
+    live_runs = fetch(f"{root}/actions/workflows/live-integration.yml/runs?head_sha={sha}&branch=main&event=workflow_dispatch&per_page=30")["workflow_runs"]
+    eligible = []
+    for live in live_runs:
+        if live["head_sha"] != sha or live["head_branch"] != "main" or live["event"] != "workflow_dispatch":
+            continue
+        live_jobs = fetch(f"{root}/actions/runs/{live['id']}/jobs?per_page=100")["jobs"]
+        # A skipped marker job means a different profile. A failed/canceled
+        # pre-release run is also excluded from success evidence.
+        if any(j["name"] == "prerelease-acceptance" and j["status"] == "completed" and j["conclusion"] == "success" for j in live_jobs):
+            eligible.append(live)
+    if not eligible:
+        raise ValueError("No successful exact-commit pre-release functional acceptance. Run the manual pre-release profile before publishing.")
+    accepted = max(eligible, key=lambda r: r["id"])
+    if accepted["status"] != "completed" or accepted["conclusion"] != "success":
+        raise ValueError("Pre-release acceptance workflow did not pass")
+    return {"sha": sha, "tag": tag, "target": "prerelease" if prerelease else "production", "ci_run": run["id"], "acceptance_run": accepted["id"]}
 
 
 if __name__ == "__main__":
