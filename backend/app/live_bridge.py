@@ -495,7 +495,7 @@ class LiveBridge:
                 result = {"ok": False, "identity_verified": False,
                           "error": "Final voice transcript unavailable. Ask the ASHA to check and verify both identifiers using the on-screen identity review."}
             else:
-                result = await self.router.call(fc.name, fc.args or {})
+                result = await self.router.call_live(fc.name, fc.args or {})
             if fc.name == "begin_readback" and result.get("ok"):
                 self._readback_event("begin")
             if fc.name == "get_beneficiary_history":

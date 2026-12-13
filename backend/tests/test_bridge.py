@@ -107,7 +107,7 @@ async def test_full_visit_through_bridge(tmp_path):
     turns = [
         turn([fc("get_beneficiary_history", {"query": "Priya Devi"}, 1)], user="Priya Devi, MCP 4471"),
         turn([fc("update_visit", {"gestational_weeks": 30, "bp_systolic": 150, "bp_diastolic": 100,
-                                  "hb_g_dl": 7.2, "weight_kg": 56, "oedema": True, "danger_signs": []}, 2)], audio=True),
+                                  "hb_g_dl": 7.2, "weight_kg": 56, "oedema": True, "danger_signs": []}, 2)], audio=True, user="no danger signs"),
         turn(user="ruko", interrupted=True),
         turn([fc("begin_readback", {}, 5)]),
         turn(audio=True, output="Priya Devi, MCP 4471, anc. diastolic BP 100; systolic BP 150; "
@@ -481,3 +481,55 @@ async def test_empty_completion_diagnostic_does_not_authorize_readback(tmp_path)
     router.on_user_text("confirm save")
     assert not (await router.call("save_visit", {"confirmed": True}))["ok"]
     assert not store.visits
+
+
+async def test_live_negative_screening_requires_explicit_final_report(tmp_path):
+    store = Store(tmp_path)
+    router = ToolRouter(store, visit_id="screening-evidence")
+    assert (await router.review_identity("Priya Devi MCP 4471", router.revision_token()))["ok"]
+    session = FakeSession([])
+    bridge = LiveBridge(FakeWS([]), router, store, Settings(api_key="x"),
+                        connect=lambda cfg: FakeCM(session))
+    fields = {"gestational_weeks": 30, "bp_systolic": 140, "bp_diastolic": 90,
+              "hb_g_dl": 7.2, "weight_kg": 56, "danger_signs": []}
+    for m in turn([fc("update_visit", fields, 1)], user="BP 140/90 Hb 7.2 weight 56"):
+        await bridge.handle(m, session)
+    result = session.tool_responses[-1].response
+    assert result["ok"] and result["withheld_fields"] == ["danger_signs"]
+    assert router.draft["bp_systolic"] == 140
+    assert "danger_signs" not in router.draft
+    assert not router.state()["complete"]
+    assert not (await router.call("begin_readback", {}))["ok"]
+    await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+    for m in turn([fc("update_visit", {"danger_signs": []}, 2)], user="koi danger sign nahi hai"):
+        await bridge.handle(m, session)
+    assert router.draft["danger_signs"] == []
+    assert router.state()["screening_status"] == "reported_none"
+    assert router.state()["complete"] and not store.visits
+
+
+async def test_live_negative_screening_cannot_erase_positive_report(tmp_path):
+    store = Store(tmp_path)
+    router = ToolRouter(store, visit_id="screening-correction")
+    assert (await router.review_identity("Priya Devi MCP 4471", router.revision_token()))["ok"]
+    router.on_user_text("severe headache")
+    assert (await router.call_live("update_visit", {"danger_signs": ["severe_headache"]}))["ok"]
+    router.on_turn_complete()
+    for text, final in (("no danger signs", False), ("no", True),
+                        ("severe headache and no other danger signs", True)):
+        router.on_user_text(text, final=final)
+        result = await router.call_live("update_visit", {"danger_signs": []})
+        assert result["withheld_fields"] == ["danger_signs"]
+        assert router.draft["danger_signs"] == ["severe_headache"]
+        router.on_turn_complete()
+    assert not store.visits
+
+
+def test_explicit_negative_screening_multilingual_and_ambiguous():
+    from app.confirmation import explicit_negative_screening
+    for text in ("No danger signs.", "koi danger sign nahi hai", "कोई डेंजर साइन नहीं है"):
+        assert explicit_negative_screening(text, "anc")
+    assert explicit_negative_screening("danger signs edhuvum illa", "hbnc")
+    for text in ("no", "no other danger signs", "no danger signs?", "BP 140/90",
+                 "severe headache and no danger signs", "no danger signs but bleeding"):
+        assert not explicit_negative_screening(text, "anc")

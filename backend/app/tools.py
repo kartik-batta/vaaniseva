@@ -17,7 +17,7 @@ from google.genai import types
 from . import fhir, rules
 from .actions import facility_availability
 from .store import Store
-from .confirmation import Confirmation, identity_matches, identity_conflict, spoken_confirmation, valid_field, transport_confirmation
+from .confirmation import Confirmation, identity_matches, identity_conflict, spoken_confirmation, valid_field, transport_confirmation, explicit_negative_screening
 
 MATERNAL_SIGNS = sorted(rules.MATERNAL_DANGER_SIGNS)
 NEWBORN_SIGNS = sorted(rules.NEWBORN_DANGER_SIGNS)
@@ -260,6 +260,40 @@ class ToolRouter:
         async with self.call_lock:
             with self.store.atomic():
                 return await self._call_locked(name, args)
+
+    async def call_live(self, name: str, args: dict[str, Any] | None) -> dict[str, Any]:
+        """Model-originated live calls have additional evidence requirements.
+
+        Explicit form edits and deterministic simulation use their own entry
+        points. Model arguments cannot select or bypass this guard.
+        """
+        async with self.call_lock:
+            with self.store.atomic():
+                fields = dict(args or {})
+                withheld = []
+                if name == "update_visit" and self.identity_verified:
+                    key = "danger_signs" if self.visit_type == "anc" else "newborn_danger_signs"
+                    if fields.get(key) == [] and not (
+                        self.identity_input_complete and not self.identity_overflow
+                        and explicit_negative_screening(self.identity_turn, self.visit_type)
+                    ):
+                        fields.pop(key)
+                        withheld.append(key)
+                        # Preserve previously reported positive signs and never
+                        # treat an unsupported negative as new screening evidence.
+                        self.invalidate_readback()
+                result = await self._call_locked(name, fields)
+                if withheld:
+                    result["withheld_fields"] = withheld
+                    result["next_step"] = (
+                        "Negative danger-sign screening was not established by the final user transcript. "
+                        "Ask for an explicit report (for example, 'no danger signs' or "
+                        "'koi danger sign nahi hai') or record the signs reported. "
+                        "Do not claim screening is negative or begin readback on this basis. "
+                        + result.get("next_step", "")
+                    )
+                    self.store.log("live_screening_withheld", visit_id=self.visit_id, fields=withheld)
+                return result
 
     async def _call_locked(self, name: str, args: dict[str, Any] | None) -> dict[str, Any]:
         args = dict(args or {})

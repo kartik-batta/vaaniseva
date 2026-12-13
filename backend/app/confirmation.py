@@ -55,6 +55,29 @@ def spoken_confirmation(text: str) -> bool:
     }
 
 
+def explicit_negative_screening(text: str, visit_type: str) -> bool:
+    """Conservative whole-utterance allowlist; ambiguity requires a fresh answer.
+
+    Use Unicode normalization without stripping Indic combining marks. Do not
+    match substrings, generic yes/no, or "no other signs" after a positive sign.
+    """
+    def key(value: str) -> str:
+        value = unicodedata.normalize("NFKC", value).casefold()
+        return " ".join(value.strip().rstrip(".!।").split())
+
+    phrases = {
+        "no danger signs", "no danger signs present", "there are no danger signs",
+        "koi danger sign nahi", "koi danger signs nahi", "koi danger sign nahi hai",
+        "koi danger signs nahi hain", "koi bhi danger sign nahi hai",
+        "कोई डेंजर साइन नहीं है", "कोई डेंजर साइन नहीं", "कोई खतरे के लक्षण नहीं हैं",
+    }
+    if visit_type == "hbnc":
+        phrases.update({"no newborn danger signs", "baby has no danger signs",
+                        "danger signs edhuvum illa", "danger signs ethuvum illai",
+                        "ஆபத்து அறிகுறிகள் எதுவும் இல்லை"})
+    return key(text) in phrases
+
+
 def transport_confirmation(text: str) -> bool:
     # Separate permission for a simulated transport request, never a generic yes.
     return normalize(text) in {
