@@ -18,6 +18,7 @@ from typing import Any, Awaitable, Callable
 from fastapi import WebSocket, WebSocketDisconnect
 from google.genai import types
 
+from .confirmation import normalize
 from .config import CUSTOM_VOCABULARY, Settings
 from .prompt import SYSTEM_INSTRUCTION
 from .security import redact
@@ -136,6 +137,25 @@ class LiveBridge:
     def _diag(self, key: str, count: int = 1) -> None:
         if self.diagnostics is not None:
             self.diagnostics[key] += count
+
+    def _readback_event(self, event: str) -> None:
+        # Local synthetic diagnostics only. Never emit text, identifiers,
+        # clinical values, token contents, or revision hashes.
+        if self.diagnostics is None:
+            return
+        c = self.router.confirmation
+        expected = normalize(c.expected).split()
+        observed = normalize(c.observed).split()
+        first_difference = next(
+            (i for i, (a, b) in enumerate(zip(expected, observed)) if a != b),
+            min(len(expected), len(observed)) if expected != observed else -1,
+        )
+        log.info("synthetic_readback_event %s", json.dumps({
+            "event": event, "provider_message": self.diagnostics["provider_messages"],
+            "phase": c.phase, "audio_seen": c.audio_seen,
+            "expected_tokens": len(expected), "observed_tokens": len(observed),
+            "first_difference": first_difference, "exact_match": expected == observed,
+        }, sort_keys=True))
 
     async def send_json(self, obj: dict[str, Any]) -> None:
         async with self.send_lock:
@@ -293,6 +313,8 @@ class LiveBridge:
             self._diag("provider_cancellations")
         # Canceled calls must not be executed or answered later.
         if m.tool_call_cancellation:
+            if self.router.confirmation.phase == "readback":
+                self._readback_event("cancelled")
             self.router.invalidate_input()
             self.input_lifecycle.reset()
         if m.tool_call_cancellation and self.pending_identity:
@@ -355,6 +377,8 @@ class LiveBridge:
                         await self._finish_pending_identity(session, allow_lookup=False)
                         log.info("ambiguous_input_transcription model=%s", self.s.model)
                     elif kind != "ignore":
+                        if self.router.confirmation.phase == "readback" and fragment.strip():
+                            self._readback_event("new_input")
                         self.router.on_user_text(fragment, final=kind == "final")
                         log.info("input_transcription_event model=%s completion=%s provider_final=%s",
                                  self.s.model, kind, getattr(sc.input_transcription, "finished", None))
@@ -366,6 +390,8 @@ class LiveBridge:
             if sc.output_transcription and sc.output_transcription.text:
                 self._diag("provider_output_transcription_events")
                 self.router.on_agent_text(sc.output_transcription.text)
+                if self.router.confirmation.phase == "readback":
+                    self._readback_event("output_transcription")
                 await self.send_json({"type": "transcript", "role": "agent", "text": sc.output_transcription.text})
             if sc.model_turn and sc.model_turn.parts:
                 for part in sc.model_turn.parts:
@@ -380,7 +406,11 @@ class LiveBridge:
                         self._diag("provider_audio_bytes", len(part.inline_data.data))
                         if any(part.inline_data.data):
                             self._diag("provider_nonzero_audio_parts")
+                        first_readback_audio = (self.router.confirmation.phase == "readback"
+                                                and not self.router.confirmation.audio_seen)
                         self.router.on_agent_audio()
+                        if first_readback_audio:
+                            self._readback_event("first_audio")
                         if not self.turn_started_audio:
                             self.turn_started_audio = True
                             self.turn += 1
@@ -388,12 +418,24 @@ class LiveBridge:
                         await self.send_bytes(part.inline_data.data)
                         self._diag("browser_audio_bytes_forwarded", len(part.inline_data.data))
             if sc.interrupted:
+                if self.router.confirmation.phase == "readback":
+                    self._readback_event("interrupted")
                 self.router.invalidate_input()
                 self.input_lifecycle.reset()
                 self.turn_started_audio = False
                 await self.send_json({"type": "interrupted", "visit": self.router.state()})
             if done:
                 before = self.router.confirmation.phase
+                if before == "readback":
+                    c = self.router.confirmation
+                    match = normalize(c.observed) == normalize(c.expected)
+                    self._readback_event("completion_attempt")
+                    if not c.audio_seen:
+                        self._diag("readback_missing_audio")
+                    if not match:
+                        self._diag("readback_transcript_mismatch")
+                    if not c.observed.strip():
+                        self._diag("readback_empty_transcript")
                 self.router.on_turn_complete()
                 after = self.router.confirmation.phase
                 self.readback_completion_seen = (
@@ -454,6 +496,8 @@ class LiveBridge:
                           "error": "Final voice transcript unavailable. Ask the ASHA to check and verify both identifiers using the on-screen identity review."}
             else:
                 result = await self.router.call(fc.name, fc.args or {})
+            if fc.name == "begin_readback" and result.get("ok"):
+                self._readback_event("begin")
             if fc.name == "get_beneficiary_history":
                 self._diag("identity_verified_results" if result.get("identity_verified") else "identity_refused_results")
             if fc.name == "get_beneficiary_history" and not result.get("identity_verified"):

@@ -438,3 +438,46 @@ async def test_interruption_and_changed_revision_not_resurrected(tmp_path):
     router.on_user_text("confirm save")
     assert not (await router.call("save_visit", {"confirmed": True}))["ok"]
     assert not store.visits
+
+
+async def test_readback_rejection_diagnostics_are_content_free(tmp_path, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="vaaniseva.live")
+    bridge, router, session, store = await _ready_readback_bridge(tmp_path)
+    # Opt in only for this isolated synthetic bridge.
+    from collections import Counter
+    bridge.diagnostics = Counter()
+    rb = await router.call("begin_readback", {})
+    for m in turn(audio=True, output=rb["text"].replace("weight kg 56", "weight kg 57"),
+                  complete=True):
+        await bridge.handle(m, session)
+    assert router.confirmation.phase == "draft"
+    assert bridge.diagnostics["readback_transcript_mismatch"] == 1
+    assert bridge.diagnostics["readback_rejected"] == 1
+    assert not bridge.diagnostics["readback_missing_audio"]
+    lines = [r.getMessage() for r in caplog.records
+             if r.getMessage().startswith("synthetic_readback_event ")]
+    events = [json.loads(line.split(" ", 1)[1]) for line in lines]
+    completion = next(e for e in events if e["event"] == "completion_attempt")
+    assert completion["audio_seen"] and not completion["exact_match"]
+    assert completion["first_difference"] >= 0
+    assert all(set(e) == {"event", "provider_message", "phase", "audio_seen",
+                          "expected_tokens", "observed_tokens", "first_difference",
+                          "exact_match"} for e in events)
+    assert "Priya" not in " ".join(lines) and "weight" not in " ".join(lines)
+    assert not store.visits
+
+
+async def test_empty_completion_diagnostic_does_not_authorize_readback(tmp_path):
+    from collections import Counter
+    bridge, router, session, store = await _ready_readback_bridge(tmp_path)
+    bridge.diagnostics = Counter()
+    assert (await router.call("begin_readback", {}))["ok"]
+    await bridge.handle(msg(server_content=types.LiveServerContent(turn_complete=True)), session)
+    assert bridge.diagnostics["readback_missing_audio"] == 1
+    assert bridge.diagnostics["readback_empty_transcript"] == 1
+    assert bridge.diagnostics["readback_transcript_mismatch"] == 1
+    assert router.confirmation.phase == "draft"
+    router.on_user_text("confirm save")
+    assert not (await router.call("save_visit", {"confirmed": True}))["ok"]
+    assert not store.visits
