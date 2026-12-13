@@ -1,0 +1,90 @@
+name: Deploy isolated synthetic demo
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: "Exact current main SHA approved for synthetic demo ONLY"
+        required: true
+        type: string
+      acknowledge:
+        description: "I acknowledge failed/unqualified live acceptance and synthetic-only use"
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  deploy-demo:
+    if: github.ref == 'refs/heads/main' && inputs.acknowledge == true
+    runs-on: ubuntu-latest
+    environment: synthetic-demo
+    concurrency:
+      group: isolated-synthetic-demo
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEMO_APPROVED_SHA: ${{ inputs.approved_sha }}
+      DEMO_ENV_SHA: ${{ vars.APPROVED_DEMO_SHA }}
+      DEMO_SA: vaaniseva-demo-deployer@aquasense-ai-hackathon.iam.gserviceaccount.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact approved source and deterministic CI
+        env:
+          DEMO_PHASE: plan
+        run: |
+          set -euo pipefail
+          [[ "$DEMO_ENV_SHA" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          python3 scripts/demo_deploy.py
+      - name: Build exact source
+        run: git archive "$GITHUB_SHA" | docker build --platform linux/amd64 -t "vaaniseva-demo:$GITHUB_SHA" -
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/756126119231/locations/global/workloadIdentityPools/vaaniseva-demo/providers/github
+          service_account: ${{ env.DEMO_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Publish demo-only immutable image
+        run: |
+          set -euo pipefail
+          registry=asia-south1-docker.pkg.dev
+          gcloud auth configure-docker "$registry" --quiet
+          base="$registry/aquasense-ai-hackathon/vaaniseva-demo-images/vaaniseva"
+          tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker tag "vaaniseva-demo:$GITHUB_SHA" "$base:$tag"
+          docker push --platform linux/amd64 "$base:$tag" | tee "$RUNNER_TEMP/demo-push.txt"
+          digest="$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' "$RUNNER_TEMP/demo-push.txt" | tail -1)"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker buildx imagetools inspect --raw "$base@$digest" > "$RUNNER_TEMP/demo-manifest.json"
+          python3 scripts/verify_release_manifest.py "$RUNNER_TEMP/demo-manifest.json"
+          echo "IMAGE=$base@$digest" >> "$GITHUB_ENV"
+      - name: Obtain private demo audience
+        id: audience
+        run: |
+          set -euo pipefail
+          url="$(gcloud run services describe vaaniseva-demo --project=aquasense-ai-hackathon --region=asia-south1 --format='value(status.url)')"
+          [[ "$url" =~ ^https://[a-z0-9.-]+\.run\.app$ ]]
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - id: identity
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/756126119231/locations/global/workloadIdentityPools/vaaniseva-demo/providers/github
+          service_account: ${{ env.DEMO_SA }}
+          token_format: id_token
+          id_token_audience: ${{ steps.audience.outputs.url }}
+      - name: Stage, verify private smoke and promote demo only
+        env:
+          DEMO_ID_TOKEN: ${{ steps.identity.outputs.id_token }}
+        run: python3 scripts/demo_deploy.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-demo-evidence
+          path: demo-evidence.json
+          if-no-files-found: ignore
+          retention-days: 30
